@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # the Go build embeds internal/web/dist, which only exists after a web build
+      - run: mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
       - run: go vet ./...
       - run: go test ./...
 
