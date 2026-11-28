@@ -7,6 +7,9 @@ services:
     runtime: nvidia
     ports:
       - "8080:8080"   # web GUI
+      # The GUI port also serves the emulated clients (http://host:8080/qbit and /sab), so the two
+      # dedicated ports below are optional. Keep them as a fallback, or remove them (and set
+      # QBIT_LISTEN=off / SAB_LISTEN=off).
       - "8081:8081"   # emulated qBittorrent (point HolyArrs torrent downloaders here)
       - "8082:8082"   # emulated SABnzbd (point HolyArrs usenet downloaders here)
     volumes:

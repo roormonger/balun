@@ -520,6 +520,14 @@ func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"endpoints": eps, "requests": reqs})
 }
 
+// portNote adds ", and on its own port N" when a dedicated port is in use.
+func portNote(port string) string {
+	if port == "" {
+		return ""
+	}
+	return ", and on its own port " + port
+}
+
 // ---- health ------------------------------------------------------------
 
 type healthItem struct {
@@ -558,7 +566,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		if cfg.EmulatedSab.APIKey == "" {
 			add(false, "Emulated SABnzbd", "the API key for HolyArrs is not set; requests will be refused")
 		} else {
-			add(true, "Emulated SABnzbd", "API key set; listening on port "+s.sabPort)
+			add(true, "Emulated SABnzbd", "API key set; reachable on the GUI port under /sab"+portNote(s.sabPort))
 		}
 	}
 	if h := cfg.HolyArrs; h.URL != "" {
@@ -578,7 +586,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if cfg.Emulated.Username == "" || cfg.Emulated.Password == "" {
 		add(false, "Emulated qBittorrent", "credentials for HolyArrs are not set; logins will be refused")
 	} else {
-		add(true, "Emulated qBittorrent", "credentials set; listening on port "+s.frontPort)
+		add(true, "Emulated qBittorrent", "credentials set; reachable on the GUI port (also under /qbit)"+portNote(s.frontPort))
 	}
 	caps := s.tools.Capabilities()
 	switch {

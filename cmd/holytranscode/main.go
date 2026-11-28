@@ -62,10 +62,18 @@ func main() {
 	}
 	defer gui.Close()
 
+	qbitDoor := front.New(cfg, prov, st)
+	sabDoor := sabfront.New(cfg, sabProv, st)
+	// The GUI's port also serves both emulated clients under /qbit and /sab (see web.Combined);
+	// the dedicated ports are optional: set QBIT_LISTEN or SAB_LISTEN to "off" to skip one.
 	servers := []*http.Server{
-		{Addr: webAddr, Handler: gui.Handler(), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: qbitAddr, Handler: front.New(cfg, prov, st), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: sabAddr, Handler: sabfront.New(cfg, sabProv, st), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: webAddr, Handler: web.Combined(gui.Handler(), qbitDoor, sabDoor), ReadHeaderTimeout: 10 * time.Second},
+	}
+	if qbitAddr != "off" {
+		servers = append(servers, &http.Server{Addr: qbitAddr, Handler: qbitDoor, ReadHeaderTimeout: 10 * time.Second})
+	}
+	if sabAddr != "off" {
+		servers = append(servers, &http.Server{Addr: sabAddr, Handler: sabDoor, ReadHeaderTimeout: 10 * time.Second})
 	}
 	errc := make(chan error, len(servers))
 	for _, s := range servers {

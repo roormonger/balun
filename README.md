@@ -115,3 +115,14 @@ The Settings page holds the qBittorrent and SABnzbd connections (each with its o
 ### HolyArrs API (optional)
 
 In Settings, under HolyArrs, you can give this app the address of HolyArrs and an API key (make one in HolyArrs under Settings > API with the **read** scope). The app only reads. It is not needed to transcode; it will be used to check your HolyArrs setup and to explain import results. "Test connection" shows which parts of the API the key may use.
+
+### One address for everything
+
+The GUI's own port also serves both emulated clients, so HolyArrs can be pointed at one address:
+
+| For | Address |
+|---|---|
+| qBittorrent downloader | `http://host:8080` or `http://host:8080/qbit` |
+| SABnzbd downloader | `http://host:8080/sab` or `http://host:8080/sabnzbd` |
+
+The dedicated ports (8081 for qBittorrent, 8082 for SABnzbd) keep working too, and are the fallback if HolyArrs turns out not to accept an address with a path. Set `QBIT_LISTEN=off` or `SAB_LISTEN=off` to stop listening on one of them (then you can also drop it from the compose file). The Settings page shows the exact addresses.

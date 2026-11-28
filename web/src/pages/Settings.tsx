@@ -275,6 +275,26 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
   )
 }
 
+// The addresses HolyArrs can use for an emulated client. The GUI's own address works with a
+// path (so one port is enough); the dedicated port is the fallback if HolyArrs does not
+// accept an address with a path.
+function Addresses({ paths, port, hostName }: { paths: string[]; port: string; hostName: string }) {
+  const here = `${window.location.protocol}//${window.location.host}`
+  const items = [...paths.map((p) => here + p), ...(port ? [`${window.location.protocol}//${hostName}:${port}`] : [])]
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <span>Address for HolyArrs (any one of these):</span>
+      {items.map((a) => (
+        <Mono key={a}>{a}</Mono>
+      ))}
+      <span className="text-muted">
+        In Docker, use this container's name instead of the host. The plain address and the dedicated port are the standard shape; if
+        HolyArrs does not accept an address with a path, use one of those.
+      </span>
+    </div>
+  )
+}
+
 function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView) => void }) {
   const { busy, run } = useRun(onView)
   const [user, setUser] = useState(view.emulated.username)
@@ -292,10 +312,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
       <Card.Content className="flex flex-col gap-5">
         <div className="flex flex-col gap-3">
           <Heading>qBittorrent downloader</Heading>
-          <p className="text-sm">
-            Host <Mono>{view.front.host}</Mono> · Port <Mono>{view.front.port}</Mono>
-            <span className="text-muted"> (in Docker, use this container's name instead of the host)</span>
-          </p>
+          <Addresses paths={['/qbit', '']} port={view.front.port} hostName={view.front.host} />
           <TextField value={user} onChange={setUser}>
             <Label>Username for HolyArrs</Label>
             <Input variant="secondary" autoComplete="off" />
@@ -325,10 +342,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
 
         <div className="flex flex-col gap-3 border-t border-separator pt-5">
           <Heading>SABnzbd downloader</Heading>
-          <p className="text-sm">
-            Host <Mono>{view.front.host}</Mono> · Port <Mono>{view.front.sabPort}</Mono>
-            <span className="text-muted"> (in Docker, use this container's name instead of the host)</span>
-          </p>
+          <Addresses paths={['/sab', '/sabnzbd']} port={view.front.sabPort} hostName={view.front.host} />
           <TextField value={key} onChange={setKey}>
             <Label>API key for HolyArrs {view.emulatedSab.hasKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
             <Input variant="secondary" autoComplete="off" />
