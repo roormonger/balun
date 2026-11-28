@@ -55,3 +55,61 @@ func (s *Store) DeleteJobEvents(key string) error {
 	_, err := s.db.Exec(`DELETE FROM job_events WHERE job_key=?`, key)
 	return err
 }
+
+// EventStats says how much log is stored.
+type EventStats struct {
+	Jobs  int `json:"jobs"`  // how many jobs have a log
+	Lines int `json:"lines"` // how many lines in all
+}
+
+// JobEventStats counts the stored job logs.
+func (s *Store) JobEventStats() (EventStats, error) {
+	var st EventStats
+	err := s.db.QueryRow(`SELECT COUNT(DISTINCT job_key), COUNT(*) FROM job_events`).Scan(&st.Jobs, &st.Lines)
+	return st, err
+}
+
+// PurgeJobEvents deletes whole job logs, oldest first. A log is "old" by the time of its
+// last line. keepNewest > 0 keeps only that many of the newest logs; a non-zero cutoff
+// also deletes every log whose last line is older than it. Logs whose key is in protect
+// (jobs still waiting or running) are never deleted. It returns how many logs went.
+func (s *Store) PurgeJobEvents(keepNewest int, cutoff time.Time, protect map[string]bool) (int, error) {
+	rows, err := s.db.Query(`SELECT job_key, MAX(ts) FROM job_events GROUP BY job_key ORDER BY MAX(ts) DESC, job_key DESC`)
+	if err != nil {
+		return 0, err
+	}
+	var doomed []string
+	rank := 0
+	for rows.Next() {
+		var key string
+		var last int64
+		if err := rows.Scan(&key, &last); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		rank++
+		if protect[key] {
+			continue
+		}
+		if (keepNewest > 0 && rank > keepNewest) || (!cutoff.IsZero() && last < cutoff.UnixMilli()) {
+			doomed = append(doomed, key)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	for _, key := range doomed {
+		if err := s.DeleteJobEvents(key); err != nil {
+			return 0, err
+		}
+	}
+	return len(doomed), nil
+}
+
+// SetEventTimesForTest moves every line of a job's log to the given time. Tests use it to
+// make a log look old.
+func (s *Store) SetEventTimesForTest(key string, ts int64) {
+	_, _ = s.db.Exec(`UPDATE job_events SET ts=? WHERE job_key=?`, ts, key)
+}

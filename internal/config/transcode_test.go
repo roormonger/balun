@@ -247,3 +247,31 @@ func TestProfileCategoriesPerClient(t *testing.T) {
 		t.Fatal("an empty category matched a profile")
 	}
 }
+
+func TestLogSettings(t *testing.T) {
+	cfg, st, path := open(t)
+	if l := cfg.Logs(); l.MaxItems != 500 || l.MaxAgeDays != 0 {
+		t.Fatalf("defaults: %+v", l)
+	}
+	if err := cfg.SetLogs(config.Logs{MaxItems: 100, MaxAgeDays: 30}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []config.Logs{{MaxItems: -1}, {MaxItems: 100001}, {MaxAgeDays: -5}, {MaxAgeDays: 4000}} {
+		if cfg.SetLogs(bad) == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	// 0 means "no limit" for either rule
+	if err := cfg.SetLogs(config.Logs{}); err != nil {
+		t.Fatalf("both off: %v", err)
+	}
+	cfg.SetLogs(config.Logs{MaxItems: 100, MaxAgeDays: 30})
+	st.Close()
+
+	st2, _ := store.Open(path)
+	defer st2.Close()
+	cfg2, _ := config.Load(st2)
+	if l := cfg2.Logs(); l.MaxItems != 100 || l.MaxAgeDays != 30 {
+		t.Fatalf("not persisted: %+v", l)
+	}
+}

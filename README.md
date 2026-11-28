@@ -107,3 +107,7 @@ The Jobs page has a Manual jobs section: pick files or folders, a profile and an
 On a development machine without an NVIDIA GPU, run with `ENCODER=software` to encode with libx265 instead (slow, but it exercises everything else). `HWDECODE=off` skips CUDA decoding.
 
 Each manual job keeps a processing log (probe result, plan, the exact ffmpeg command, progress, verification, publishing, errors): press **Log** on its row. A one-line outcome per job also goes to the container log (`docker logs`).
+
+## Settings page and screen size
+
+The Settings page holds the qBittorrent and SABnzbd connections (each with its own folder mapping), what HolyArrs connects to, and the log retention rules (keep the logs of the newest N jobs, default 500; delete logs older than N days). The whole GUI is fluid: it uses the full width of the window, and the Settings cards go from one column to two and, on an ultrawide screen (2400 px and wider), four across.

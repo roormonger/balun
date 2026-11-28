@@ -12,10 +12,11 @@ function Ok({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 const mono = 'font-mono text-sm break-all'
 
 // Result of checking the client-to-app folder mapping, using each profile's real jobs.
-export function MappingResult({ report }: { report: PathsReport }) {
+export function MappingResult({ report, source }: { report: PathsReport; source?: string }) {
+  const mappings = report.mappings.filter((m) => !source || m.source === source)
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-separator p-3 text-sm">
-      {report.mappings.map((m) => (
+      {mappings.map((m) => (
         <div key={m.source + m.client} className="flex flex-wrap items-center gap-2">
           <span className="text-muted">{m.source}</span>
           <span className={mono}>{m.client}</span>
@@ -29,7 +30,7 @@ export function MappingResult({ report }: { report: PathsReport }) {
           <div className="font-medium">
             {p.name} <span className="font-normal text-muted">(category {p.category})</span>
           </div>
-          {p.samples.map((s) => (
+          {p.samples.filter((s) => !source || s.source === source).map((s) => (
             <div key={s.source + s.clientPath} className="flex flex-col gap-1 pl-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{s.name}</span>
@@ -48,7 +49,7 @@ export function MappingResult({ report }: { report: PathsReport }) {
           {p.samplesNote && <p className="pl-3 text-muted">{p.samplesNote}</p>}
         </div>
       ))}
-      {report.mappings.length === 0 && report.profiles.length === 0 && <p className="text-muted">Nothing to check yet: add a profile first.</p>}
+      {mappings.length === 0 && report.profiles.length === 0 && <p className="text-muted">Nothing to check yet: add a profile first.</p>}
     </div>
   )
 }

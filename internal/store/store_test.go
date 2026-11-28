@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"holytranscode/internal/store"
 )
@@ -69,5 +70,55 @@ func TestManualJobRoundTrip(t *testing.T) {
 	}
 	if n, _ := st.DeleteFinishedManualJobs(); n != 1 {
 		t.Fatalf("finished jobs cleared: %d", n)
+	}
+}
+
+func TestPurgeJobEventsOldestFirstAndProtected(t *testing.T) {
+	st := open(t)
+	// four jobs; their last lines are at increasing times (written with explicit timestamps)
+	for i, key := range []string{"manual-1", "manual-2", "manual-3", "manual-4"} {
+		st.AddJobEvent(key, store.LevelInfo, "queue", "queued")
+		st.AddJobEvent(key, store.LevelInfo, "result", "done")
+		_ = i
+	}
+	set := func(key string, ts int64) { st.SetEventTimesForTest(key, ts) }
+	now := int64(1_000_000_000_000)
+	set("manual-1", now-10*86400_000) // 10 days old
+	set("manual-2", now-5*86400_000)
+	set("manual-3", now-2*86400_000)
+	set("manual-4", now-1*86400_000)
+
+	// keep the newest 3: only the oldest (manual-1) goes
+	n, err := st.PurgeJobEvents(3, time.Time{}, nil)
+	if err != nil || n != 1 {
+		t.Fatalf("by count: %d %v", n, err)
+	}
+	if ev, _ := st.ListJobEvents("manual-1"); len(ev) != 0 {
+		t.Fatal("the oldest log should be gone")
+	}
+	if ev, _ := st.ListJobEvents("manual-2"); len(ev) != 2 {
+		t.Fatal("a newer log was removed")
+	}
+
+	// by age: older than 3 days. manual-2 is 5 days old but its job is still queued, so it is protected
+	n, err = st.PurgeJobEvents(0, time.UnixMilli(now-3*86400_000), map[string]bool{"manual-2": true})
+	if err != nil || n != 0 {
+		t.Fatalf("protected log purged: %d %v", n, err)
+	}
+	n, _ = st.PurgeJobEvents(0, time.UnixMilli(now-3*86400_000), nil)
+	if n != 1 {
+		t.Fatalf("by age: %d", n)
+	}
+	if ev, _ := st.ListJobEvents("manual-2"); len(ev) != 0 {
+		t.Fatal("manual-2 is older than 3 days")
+	}
+
+	// both rules off does nothing, and the stats count what is left
+	if n, _ = st.PurgeJobEvents(0, time.Time{}, nil); n != 0 {
+		t.Fatalf("no rules: %d", n)
+	}
+	stats, _ := st.JobEventStats()
+	if stats.Jobs != 2 || stats.Lines != 4 {
+		t.Fatalf("stats: %+v", stats)
 	}
 }

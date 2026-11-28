@@ -86,7 +86,13 @@ export function JobLogModal({ job, onClose }: { job: ManualJob | null; onClose: 
           <Modal.Body className="p-6">
             {error && <p className="text-sm text-danger">{error}</p>}
             {!events && !error && <Spinner />}
-            {events && events.length === 0 && <p className="text-sm text-muted">Nothing logged for this job yet.</p>}
+            {events && events.length === 0 && (
+              <p className="text-sm text-muted">
+                {shown && (shown.status === 'queued' || shown.status === 'running')
+                  ? 'Nothing logged for this job yet.'
+                  : 'There is no log for this job: it was deleted by the log settings (Settings > Logs).'}
+              </p>
+            )}
             {events && events.length > 0 && (
               <div className="flex max-h-[55vh] flex-col gap-1 overflow-y-auto rounded-lg bg-default p-3 font-mono text-xs">
                 {events.map((e) => (

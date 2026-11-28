@@ -275,3 +275,10 @@ export interface JobEvent {
   stage: string
   message: string
 }
+
+export interface LogSettingsView {
+  settings: { maxItems: number; maxAgeDays: number }
+  defaults: { maxItems: number; maxAgeDays: number }
+  stats: { jobs: number; lines: number }
+  purged: number
+}

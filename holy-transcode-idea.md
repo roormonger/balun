@@ -263,3 +263,7 @@ Idea from the user: queue one-off jobs from the Jobs page. Pick a file or folder
 ## 20. Per-item processing log
 
 Idea from the user: a logging system that records each item's processing flow. Built as a per-job event log stored with the job (what was found, what was planned, the exact ffmpeg command, progress, verification, publishing, errors with ffmpeg's own words), viewable from the Jobs page and copyable for bug reports. Automated jobs will use the same log.
+
+## 21. Settings page, log retention and a fluid layout
+
+The Download clients page became the Settings page: qBittorrent and SABnzbd side by side, each in its own card with its folder mapping inside it, then the HolyArrs settings and the Logs settings next to each other. Log retention: purge by count (default: keep the newest 500 job logs, oldest deleted first) and/or by age in days (default off). The GUI no longer has a maximum width: it scales to the window, because the user works on an ultrawide monitor.

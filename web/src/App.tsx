@@ -1,5 +1,5 @@
-import { NavLink, Route, Routes } from 'react-router'
-import Clients from './pages/Clients'
+import { Navigate, NavLink, Route, Routes } from 'react-router'
+import Settings from './pages/Settings'
 import Jobs from './pages/Jobs'
 import Profiles from './pages/Profiles'
 import Health from './pages/Health'
@@ -8,16 +8,16 @@ import RequestLog from './pages/RequestLog'
 const links = [
   { to: '/', label: 'Jobs', end: true },
   { to: '/profiles', label: 'Profiles' },
-  { to: '/clients', label: 'Download clients' },
   { to: '/log', label: 'Request log' },
   { to: '/health', label: 'Health' },
+  { to: '/settings', label: 'Settings' },
 ]
 
 export default function App() {
   return (
     <div className="min-h-screen">
       <header className="border-b border-separator bg-surface">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-8 px-5">
+        <div className="flex h-14 items-center gap-8 px-6">
           <span className="text-base font-semibold">Holy Transcode</span>
           <nav className="flex gap-1">
             {links.map((l) => (
@@ -36,11 +36,12 @@ export default function App() {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-5 py-6">
+      <main className="px-6 py-6">
         <Routes>
           <Route path="/" element={<Jobs />} />
           <Route path="/profiles" element={<Profiles />} />
-          <Route path="/clients" element={<Clients />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/clients" element={<Navigate to="/settings" replace />} />
           <Route path="/log" element={<RequestLog />} />
           <Route path="/health" element={<Health />} />
           <Route path="*" element={<p className="text-muted">Page not found.</p>} />

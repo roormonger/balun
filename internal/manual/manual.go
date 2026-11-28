@@ -91,6 +91,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 	}
 	m.pool.Start(ctx)
+	go m.purgeLoop(ctx)
 	for _, j := range jobs {
 		if j.Status == store.JobRunning || j.Status == store.JobQueued {
 			m.submit(j.ID)
@@ -104,6 +105,50 @@ func (m *Manager) Stop() { m.pool.Stop() }
 
 // Kick makes the queue look for work, for example after the job limit was raised.
 func (m *Manager) Kick() { m.pool.Kick() }
+
+// PurgeLogs applies the log settings now: the logs of jobs beyond the newest N, and of
+// jobs older than the age limit, are deleted (oldest first). Jobs still waiting or running
+// keep their log. It returns how many job logs were deleted.
+func (m *Manager) PurgeLogs() (int, error) {
+	l := m.cfg.Logs()
+	if l.MaxItems <= 0 && l.MaxAgeDays <= 0 {
+		return 0, nil
+	}
+	jobs, err := m.st.ListManualJobs()
+	if err != nil {
+		return 0, err
+	}
+	protect := map[string]bool{}
+	for _, j := range jobs {
+		if j.Status == store.JobQueued || j.Status == store.JobRunning {
+			protect[taskID(j.ID)] = true
+		}
+	}
+	var cutoff time.Time
+	if l.MaxAgeDays > 0 {
+		cutoff = time.Now().AddDate(0, 0, -l.MaxAgeDays)
+	}
+	return m.st.PurgeJobEvents(l.MaxItems, cutoff, protect)
+}
+
+// purgeLoop applies the log settings at start-up and then every hour (jobs also trigger
+// it when they finish).
+func (m *Manager) purgeLoop(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if n, err := m.PurgeLogs(); err != nil {
+			log.Printf("log purge: %v", err)
+		} else if n > 0 {
+			log.Printf("log purge: removed the logs of %d old jobs", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
 
 func taskID(id int64) string { return "manual-" + strconv.FormatInt(id, 10) }
 
@@ -373,6 +418,7 @@ func (m *Manager) finish(j store.ManualJob, status, note string) {
 	}
 	m.logf(j.ID, level, "result", "%s", msg)
 	log.Printf("manual job %d (%s): %s", j.ID, filepath.Base(j.SrcPath), msg)
+	defer func() { _, _ = m.PurgeLogs() }() // after the job is saved as finished
 	if err := m.st.UpdateManualJob(j); err != nil {
 		fmt.Fprintf(os.Stderr, "manual job %d: could not save its result: %v\n", j.ID, err)
 	}

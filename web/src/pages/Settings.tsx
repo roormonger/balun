@@ -1,0 +1,477 @@
+import { Alert, Button, Card, Input, Label, Spinner, TextField, toast } from '@heroui/react'
+import { useState } from 'react'
+import { api, errMsg, type ClientsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
+import { Num } from '../components/Form'
+import { MappingResult } from '../components/PathChecks'
+import { usePoll } from '../usePoll'
+import { ErrorAlert } from './Jobs'
+
+export default function Settings() {
+  const { data, error, setData } = usePoll<ClientsView>('/clients')
+  if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
+  return <SettingsForm view={data} onView={setData} />
+}
+
+const cleaned = (rs: PathRule[]) => rs.filter((r) => r.client || r.app)
+
+// A random key for the emulated SABnzbd (letters and digits only, so it is URL-safe).
+function generateKey(): string {
+  const b = new Uint8Array(16)
+  crypto.getRandomValues(b)
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+}
+
+function Mono({ children }: { children: string }) {
+  return <code className="rounded bg-default px-1.5 py-0.5">{children}</code>
+}
+
+// Runs an API call, shows a toast, and stores the refreshed view the server returns.
+function useRun(onView: (v: ClientsView) => void) {
+  const [busy, setBusy] = useState('')
+  async function run(name: string, okMsg: string, fn: () => Promise<ClientsView | string | void>) {
+    setBusy(name)
+    try {
+      const res = await fn()
+      if (res && typeof res === 'object') onView(res)
+      const msg = typeof res === 'string' ? res : okMsg
+      if (msg) toast.success(msg)
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  return { busy, run }
+}
+
+function Heading({ children }: { children: string }) {
+  return <h3 className="text-base font-semibold">{children}</h3>
+}
+
+function MapRows({
+  clientLabel,
+  placeholder,
+  rules,
+  onChange,
+}: {
+  clientLabel: string
+  placeholder: string
+  rules: PathRule[]
+  onChange: (rs: PathRule[]) => void
+}) {
+  const setRule = (i: number, patch: Partial<PathRule>) => onChange(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  return (
+    <div className="flex flex-col gap-3">
+      {rules.length === 0 && <p className="text-sm text-muted">No rows: the paths {clientLabel} reports are used as they are.</p>}
+      {rules.map((r, i) => (
+        <div key={i} className="flex flex-wrap items-end gap-2">
+          <TextField className="min-w-44 flex-1" value={r.client} onChange={(v) => setRule(i, { client: v })}>
+            <Label>{clientLabel} sees</Label>
+            <Input variant="secondary" placeholder={placeholder} />
+          </TextField>
+          <span className="pb-2 text-muted">→</span>
+          <TextField className="min-w-44 flex-1" value={r.app} onChange={(v) => setRule(i, { app: v })}>
+            <Label>This app sees</Label>
+            <Input variant="secondary" placeholder="/downloads" />
+          </TextField>
+          <Button variant="ghost" onPress={() => onChange(rules.filter((_, j) => j !== i))}>
+            Remove
+          </Button>
+        </div>
+      ))}
+      <div>
+        <Button variant="secondary" onPress={() => onChange([...rules, { client: '', app: '' }])}>
+          Add mapping
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+// The folder-mapping part of a client's card: its rows, Save, and a check against real jobs.
+function MappingSection({
+  clientKey,
+  clientLabel,
+  placeholder,
+  saved,
+  onView,
+}: {
+  clientKey: 'qbit' | 'sab'
+  clientLabel: string
+  placeholder: string
+  saved: PathRule[]
+  onView: (v: ClientsView) => void
+}) {
+  const { busy, run } = useRun(onView)
+  const [rules, setRules] = useState<PathRule[]>(saved)
+  const [report, setReport] = useState<PathsReport | null>(null)
+  const dirty = JSON.stringify(cleaned(rules)) !== JSON.stringify(saved)
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-separator pt-5">
+      <Heading>Folder mapping</Heading>
+      <p className="text-sm text-muted">
+        {clientLabel} and this app may mount the same folder at different paths. Each row says what {clientLabel} calls a folder and what
+        this app calls it.
+      </p>
+      <MapRows clientLabel={clientLabel} placeholder={placeholder} rules={rules} onChange={setRules} />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          isPending={busy === 'map'}
+          isDisabled={!dirty}
+          onPress={() =>
+            run('map', 'Folder mapping saved.', () =>
+              api<ClientsView>('PUT', '/clients/pathmap', { client: clientKey, rules }).then((v) => {
+                setRules(clientKey === 'qbit' ? v.qbit.pathMap : v.sab.pathMap)
+                setReport(null)
+                return v
+              }),
+            )
+          }
+        >
+          Save mapping
+        </Button>
+        <Button
+          variant="secondary"
+          isPending={busy === 'check'}
+          isDisabled={dirty}
+          onPress={() => {
+            void run('check', '', async () => {
+              setReport(await api<PathsReport>('POST', '/paths/check'))
+            })
+          }}
+        >
+          Check mapping
+        </Button>
+      </div>
+      {dirty && <p className="text-sm text-muted">Save the mapping before checking it.</p>}
+      {report && <MappingResult report={report} source={clientLabel} />}
+    </div>
+  )
+}
+
+function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView) => void }) {
+  const q = view.qbit
+  const { busy, run } = useRun(onView)
+  const [url, setUrl] = useState(q.url)
+  const [user, setUser] = useState(q.username)
+  const [pass, setPass] = useState('')
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>qBittorrent</Card.Title>
+        <Card.Description>Your real qBittorrent, for torrents. The URL must be reachable from this app (in Docker, use the container name).</Card.Description>
+      </Card.Header>
+      <Card.Content className="flex flex-col gap-5">
+        <div className="flex flex-col gap-3">
+          <Heading>Connection</Heading>
+          <TextField value={url} onChange={setUrl}>
+            <Label>URL</Label>
+            <Input variant="secondary" placeholder="http://qbittorrent:8080" />
+          </TextField>
+          <TextField value={user} onChange={setUser}>
+            <Label>Username</Label>
+            <Input variant="secondary" autoComplete="off" />
+          </TextField>
+          <TextField value={pass} onChange={setPass} type="password">
+            <Label>Password {q.hasPassword && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+            <Input variant="secondary" autoComplete="new-password" />
+          </TextField>
+          <div className="flex gap-2">
+            <Button
+              isPending={busy === 'save'}
+              onPress={() =>
+                run('save', 'Saved.', () =>
+                  api<ClientsView>('PUT', '/clients/qbit', { url, username: user, password: pass }).then((v) => {
+                    setPass('')
+                    return v
+                  }),
+                )
+              }
+            >
+              Save
+            </Button>
+            <Button
+              variant="secondary"
+              isPending={busy === 'test'}
+              onPress={() =>
+                run('test', '', () =>
+                  api<{ version: string }>('POST', '/clients/qbit/test', { url, username: user, password: pass }).then(
+                    (r) => `Connected to qBittorrent ${r.version} (not saved yet; press Save)`,
+                  ),
+                )
+              }
+            >
+              Test connection
+            </Button>
+          </div>
+          {q.connected && <p className="text-sm text-success">Connected: qBittorrent {q.version}</p>}
+          {!q.connected && q.connError && <p className="text-sm text-danger">{q.connError}</p>}
+        </div>
+        <MappingSection clientKey="qbit" clientLabel="qBittorrent" placeholder="/data/torrents" saved={q.pathMap} onView={onView} />
+      </Card.Content>
+    </Card>
+  )
+}
+
+function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView) => void }) {
+  const sb = view.sab
+  const { busy, run } = useRun(onView)
+  const [url, setUrl] = useState(sb.url)
+  const [key, setKey] = useState('')
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>SABnzbd</Card.Title>
+        <Card.Description>
+          Your real SABnzbd, for usenet. The API key is under Config &gt; General in SABnzbd. Leave this empty if you only use torrents.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content className="flex flex-col gap-5">
+        <div className="flex flex-col gap-3">
+          <Heading>Connection</Heading>
+          <TextField value={url} onChange={setUrl}>
+            <Label>URL</Label>
+            <Input variant="secondary" placeholder="http://sabnzbd:8080" />
+          </TextField>
+          <TextField value={key} onChange={setKey} type="password">
+            <Label>API key {sb.hasKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+            <Input variant="secondary" autoComplete="new-password" />
+          </TextField>
+          <div className="flex gap-2">
+            <Button
+              isPending={busy === 'save'}
+              onPress={() =>
+                run('save', 'Saved.', () =>
+                  api<ClientsView>('PUT', '/clients/sab', { url, apiKey: key }).then((v) => {
+                    setKey('')
+                    return v
+                  }),
+                )
+              }
+            >
+              Save
+            </Button>
+            <Button
+              variant="secondary"
+              isPending={busy === 'test'}
+              onPress={() =>
+                run('test', '', () =>
+                  api<{ version: string }>('POST', '/clients/sab/test', { url, apiKey: key }).then(
+                    (r) => `Connected to SABnzbd ${r.version} (not saved yet; press Save)`,
+                  ),
+                )
+              }
+            >
+              Test connection
+            </Button>
+          </div>
+          {sb.connected && <p className="text-sm text-success">Connected: SABnzbd {sb.version}</p>}
+          {!sb.connected && sb.connError && <p className="text-sm text-danger">{sb.connError}</p>}
+        </div>
+        <MappingSection clientKey="sab" clientLabel="SABnzbd" placeholder="/downloads/complete" saved={sb.pathMap} onView={onView} />
+      </Card.Content>
+    </Card>
+  )
+}
+
+function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView) => void }) {
+  const { busy, run } = useRun(onView)
+  const [user, setUser] = useState(view.emulated.username)
+  const [pass, setPass] = useState('')
+  const [key, setKey] = useState('')
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>HolyArrs</Card.Title>
+        <Card.Description>
+          Add a downloader in HolyArrs pointing at this app (qBittorrent for torrents, SABnzbd for usenet), using the category of one of your
+          profiles, and remove its direct connection to the real client.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content className="flex flex-col gap-5">
+        <div className="flex flex-col gap-3">
+          <Heading>qBittorrent downloader</Heading>
+          <p className="text-sm">
+            Host <Mono>{view.front.host}</Mono> · Port <Mono>{view.front.port}</Mono>
+            <span className="text-muted"> (in Docker, use this container's name instead of the host)</span>
+          </p>
+          <TextField value={user} onChange={setUser}>
+            <Label>Username for HolyArrs</Label>
+            <Input variant="secondary" autoComplete="off" />
+          </TextField>
+          <TextField value={pass} onChange={setPass} type="password">
+            <Label>
+              Password for HolyArrs {view.emulated.hasPassword && <span className="text-muted">(saved; leave blank to keep it)</span>}
+            </Label>
+            <Input variant="secondary" autoComplete="new-password" />
+          </TextField>
+          <div>
+            <Button
+              isPending={busy === 'emu'}
+              onPress={() =>
+                run('emu', 'Saved the credentials HolyArrs will use.', () =>
+                  api<ClientsView>('PUT', '/clients/emulated', { username: user, password: pass }).then((v) => {
+                    setPass('')
+                    return v
+                  }),
+                )
+              }
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-3 border-t border-separator pt-5">
+          <Heading>SABnzbd downloader</Heading>
+          <p className="text-sm">
+            Host <Mono>{view.front.host}</Mono> · Port <Mono>{view.front.sabPort}</Mono>
+            <span className="text-muted"> (in Docker, use this container's name instead of the host)</span>
+          </p>
+          <TextField value={key} onChange={setKey}>
+            <Label>API key for HolyArrs {view.emulatedSab.hasKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+            <Input variant="secondary" autoComplete="off" />
+          </TextField>
+          <div className="flex gap-2">
+            <Button
+              isPending={busy === 'esab'}
+              onPress={() =>
+                run('esab', 'Saved the API key HolyArrs will use.', () =>
+                  api<ClientsView>('PUT', '/clients/emulated-sab', { apiKey: key }).then((v) => {
+                    setKey('')
+                    return v
+                  }),
+                )
+              }
+            >
+              Save
+            </Button>
+            <Button variant="secondary" onPress={() => setKey(generateKey())}>
+              Generate
+            </Button>
+          </div>
+          {key && <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards.</p>}
+        </div>
+      </Card.Content>
+    </Card>
+  )
+}
+
+function LogsCard() {
+  const { data, error, setData } = usePoll<LogSettingsView>('/logs/settings')
+  if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
+  return <LogsForm key={JSON.stringify(data.settings)} view={data} onView={setData} />
+}
+
+function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSettingsView) => void }) {
+  const [items, setItems] = useState(view.settings.maxItems)
+  const [days, setDays] = useState(view.settings.maxAgeDays)
+  const [busy, setBusy] = useState('')
+  const dirty = items !== view.settings.maxItems || days !== view.settings.maxAgeDays
+
+  async function call(name: string, method: string, path: string, body?: unknown) {
+    setBusy(name)
+    try {
+      const v = await api<LogSettingsView>(method, path, body)
+      onView(v)
+      toast.success(v.purged > 0 ? `Saved. Deleted ${v.purged} old job log${v.purged === 1 ? '' : 's'}.` : name === 'purge' ? 'Nothing to purge.' : 'Saved.')
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>Logs</Card.Title>
+        <Card.Description>
+          Every job keeps a processing log. Old logs are deleted automatically, oldest first. A job still waiting or running always keeps its
+          log, and a limit of 0 turns that rule off.
+        </Card.Description>
+      </Card.Header>
+      <Card.Content className="flex flex-col gap-5">
+        <Num
+          label="Job logs to keep"
+          hint="The logs of this many newest jobs are kept; older ones are deleted, oldest first. Default 500. 0 means no limit."
+          min={0}
+          max={100000}
+          value={items}
+          onChange={setItems}
+        />
+        <Num
+          label="Delete logs older than (days)"
+          hint="Counted from a job's last activity. 0 means never."
+          min={0}
+          max={3650}
+          value={days}
+          onChange={setDays}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button isPending={busy === 'save'} isDisabled={!dirty} onPress={() => call('save', 'PUT', '/logs/settings', { maxItems: items, maxAgeDays: days })}>
+            Save
+          </Button>
+          <Button variant="secondary" isDisabled={dirty || busy !== ''} isPending={busy === 'purge'} onPress={() => call('purge', 'POST', '/logs/purge')}>
+            Purge now
+          </Button>
+          <Button
+            variant="ghost"
+            isDisabled={busy !== ''}
+            onPress={() => {
+              setItems(view.defaults.maxItems)
+              setDays(view.defaults.maxAgeDays)
+            }}
+          >
+            Reset to defaults
+          </Button>
+        </div>
+        <p className="text-sm text-muted">
+          Stored now: {view.stats.jobs} job log{view.stats.jobs === 1 ? '' : 's'} ({view.stats.lines} lines). The request log of what HolyArrs
+          calls keeps its newest 2000 requests on its own.
+        </p>
+      </Card.Content>
+    </Card>
+  )
+}
+
+function SettingsForm({ view, onView }: { view: ClientsView; onView: (v: ClientsView) => void }) {
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold">Settings</h1>
+          <p className="text-sm text-muted">
+            Connect qBittorrent for torrents, SABnzbd for usenet, or both. HolyArrs connects to this app instead of to them.
+          </p>
+        </div>
+        {view.setupDone ? (
+          <Alert status="success" className="max-w-md">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>Setup complete</Alert.Title>
+              <Alert.Description>The front doors are passing requests through.</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : (
+          <Alert status="warning" className="max-w-md">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>Setup incomplete</Alert.Title>
+              <Alert.Description>Connect a download client, add a profile and set the credentials HolyArrs will use for it.</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        )}
+      </div>
+
+      {/* Two columns on a normal wide screen, all four in a row on an ultrawide one. */}
+      <div className="grid grid-cols-1 items-start gap-5 xl:max-ultra:grid-cols-2 ultra:grid-cols-4">
+        <QbitCard view={view} onView={onView} />
+        <SabCard view={view} onView={onView} />
+        <HolyArrsCard view={view} onView={onView} />
+        <LogsCard />
+      </div>
+    </div>
+  )
+}

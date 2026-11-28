@@ -20,6 +20,9 @@ import (
 	"holytranscode/internal/web"
 )
 
+// testStores gives tests the database behind a test server, to seed it directly.
+var testStores = map[string]*store.Store{}
+
 func setup(t *testing.T) (*httptest.Server, *config.Service, *testutil.FakeQbit) {
 	t.Helper()
 	srv, cfg, fake, _ := setupBoth(t)
@@ -49,6 +52,7 @@ func setupBoth(t *testing.T) (*httptest.Server, *config.Service, *testutil.FakeQ
 	t.Cleanup(func() { stopRun(); gui.Close() })
 	srv := httptest.NewServer(gui.Handler())
 	t.Cleanup(srv.Close)
+	testStores[srv.URL] = st
 	return srv, cfg, fake, fsab
 }
 

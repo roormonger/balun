@@ -39,7 +39,7 @@ func (s *Server) buildProfiles(r *http.Request) profilesView {
 	defer cancel()
 
 	if cl, err := s.prov.Client(); err != nil {
-		v.CategoriesError = "Connect qBittorrent under Download clients to pick torrent categories."
+		v.CategoriesError = "Connect qBittorrent in Settings to pick torrent categories."
 	} else if cats, err := cl.Categories(c); err != nil {
 		v.CategoriesError = "Could not read the categories from qBittorrent: " + err.Error()
 	} else {
@@ -47,7 +47,7 @@ func (s *Server) buildProfiles(r *http.Request) profilesView {
 	}
 
 	if cl, err := s.sabProv.Client(); err != nil {
-		v.SabCategoriesError = "Connect SABnzbd under Download clients to pick usenet categories."
+		v.SabCategoriesError = "Connect SABnzbd in Settings to pick usenet categories."
 	} else if cats, err := cl.Categories(c); err != nil {
 		v.SabCategoriesError = "Could not read the categories from SABnzbd: " + err.Error()
 	} else {
@@ -64,7 +64,7 @@ func (s *Server) getProfiles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) categoryExists(r *http.Request, name string) error {
 	cl, err := s.prov.Client()
 	if err != nil {
-		return errors.New("connect qBittorrent first (under Download clients) so the category can be chosen from its list")
+		return errors.New("connect qBittorrent first (in Settings) so the category can be chosen from its list")
 	}
 	c, cancel := ctx(r)
 	defer cancel()
@@ -84,7 +84,7 @@ func (s *Server) categoryExists(r *http.Request, name string) error {
 func (s *Server) sabCategoryExists(r *http.Request, name string) error {
 	cl, err := s.sabProv.Client()
 	if err != nil {
-		return errors.New("connect SABnzbd first (under Download clients) so the usenet category can be chosen from its list")
+		return errors.New("connect SABnzbd first (in Settings) so the usenet category can be chosen from its list")
 	}
 	c, cancel := ctx(r)
 	defer cancel()

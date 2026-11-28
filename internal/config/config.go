@@ -56,12 +56,16 @@ type Service struct {
 
 	profiles []Profile
 	engine   Engine
+	logs     Logs
 }
 
 // Load reads the settings from the store (defaults if none are saved yet).
 func Load(st *store.Store) (*Service, error) {
-	s := &Service{st: st, engine: DefaultEngine(), profiles: []Profile{}}
+	s := &Service{st: st, engine: DefaultEngine(), profiles: []Profile{}, logs: DefaultLogs()}
 	if _, err := st.GetJSON(section, &s.cur); err != nil {
+		return nil, err
+	}
+	if _, err := st.GetJSON(logsSection, &s.logs); err != nil {
 		return nil, err
 	}
 	found, err := st.GetJSON(profilesSection, &s.profiles)

@@ -1,6 +1,11 @@
 @import "tailwindcss";
 @import "@heroui/styles";
 
+/* An ultrawide breakpoint, above Tailwind's 2xl (1536px). */
+@theme {
+  --breakpoint-ultra: 2400px;
+}
+
 body {
   margin: 0;
   background: var(--background);

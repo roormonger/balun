@@ -32,7 +32,7 @@ export default function Profiles() {
   }
 
   return (
-    <div className="flex max-w-2xl flex-col gap-5">
+    <div className="flex flex-col gap-5">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold">Profiles</h1>
@@ -44,68 +44,74 @@ export default function Profiles() {
         <Button onPress={() => openModal(null)}>Add profile</Button>
       </div>
 
-      {data.profiles.length === 0 && (
-        <Card>
-          <Card.Header>
-            <Card.Title>No profiles yet</Card.Title>
-            <Card.Description>
-              Add a profile to choose which category gets transcoded and how.
-              {!data.connected && !data.sabConnected && (
-                <>
-                  {' '}
-                  Connect a download client first under{' '}
-                  <Link className="text-accent underline" to="/clients">
-                    Download clients
-                  </Link>
-                  , so the category can be picked from its list.
-                </>
-              )}
-            </Card.Description>
-          </Card.Header>
-        </Card>
-      )}
-
-      {data.profiles.map((p) => {
-        const missing =
-          (p.category !== '' && data.connected && !data.categories.includes(p.category)) ||
-          (p.sabCategory !== '' && data.sabConnected && !data.sabCategories.includes(p.sabCategory))
-        return (
-          <Card key={p.id}>
+      {/* Profile cards fill the width; the shared settings sit beside them on a wide screen. */}
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_30rem]">
+        <div className="grid items-start gap-5 [grid-template-columns:repeat(auto-fill,minmax(26rem,1fr))]">
+        {data.profiles.length === 0 && (
+          <Card>
             <Card.Header>
-              <div className="flex flex-wrap items-center gap-2">
-                <Card.Title>{p.name}</Card.Title>
-                {p.category && <Chip size="sm">torrent: {p.category}</Chip>}
-                {p.sabCategory && <Chip size="sm">usenet: {p.sabCategory}</Chip>}
-                {missing && (
-                  <Chip size="sm" color="danger">
-                    category missing in a download client
-                  </Chip>
+              <Card.Title>No profiles yet</Card.Title>
+              <Card.Description>
+                Add a profile to choose which category gets transcoded and how.
+                {!data.connected && !data.sabConnected && (
+                  <>
+                    {' '}
+                    Connect a download client first under{' '}
+                    <Link className="text-accent underline" to="/settings">
+                      Settings
+                    </Link>
+                    , so the category can be picked from its list.
+                  </>
                 )}
-              </div>
-              <Card.Description>{summary(p)}</Card.Description>
+              </Card.Description>
             </Card.Header>
-            <Card.Footer className="flex gap-2">
-              <Button variant="secondary" onPress={() => openModal(p)}>
-                Edit
-              </Button>
-              {confirming === p.id ? (
-                <>
-                  <Button variant="danger" isPending={busy === p.id} onPress={() => remove(p)}>
-                    Yes, delete
-                  </Button>
-                  <Button variant="ghost" isDisabled={busy === p.id} onPress={() => setConfirming('')}>
-                    Keep it
-                  </Button>
-                </>
-              ) : (
-                <Button variant="ghost" onPress={() => setConfirming(p.id)}>
-                  Delete
-                </Button>
-              )}
-            </Card.Footer>
           </Card>
-        )
-      })}
+        )}
+
+        {data.profiles.map((p) => {
+          const missing =
+            (p.category !== '' && data.connected && !data.categories.includes(p.category)) ||
+            (p.sabCategory !== '' && data.sabConnected && !data.sabCategories.includes(p.sabCategory))
+          return (
+            <Card key={p.id}>
+              <Card.Header>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Card.Title>{p.name}</Card.Title>
+                  {p.category && <Chip size="sm">torrent: {p.category}</Chip>}
+                  {p.sabCategory && <Chip size="sm">usenet: {p.sabCategory}</Chip>}
+                  {missing && (
+                    <Chip size="sm" color="danger">
+                      category missing in a download client
+                    </Chip>
+                  )}
+                </div>
+                <Card.Description>{summary(p)}</Card.Description>
+              </Card.Header>
+              <Card.Footer className="flex gap-2">
+                <Button variant="secondary" onPress={() => openModal(p)}>
+                  Edit
+                </Button>
+                {confirming === p.id ? (
+                  <>
+                    <Button variant="danger" isPending={busy === p.id} onPress={() => remove(p)}>
+                      Yes, delete
+                    </Button>
+                    <Button variant="ghost" isDisabled={busy === p.id} onPress={() => setConfirming('')}>
+                      Keep it
+                    </Button>
+                  </>
+                ) : (
+                  <Button variant="ghost" onPress={() => setConfirming(p.id)}>
+                    Delete
+                  </Button>
+                )}
+              </Card.Footer>
+            </Card>
+          )
+        })}
+        </div>
+        <SharedSettings key={JSON.stringify(data.engine)} view={data} onView={setData} />
+      </div>
 
       <ProfileModal
         view={data}
@@ -116,7 +122,6 @@ export default function Profiles() {
         formKey={modal.key}
       />
 
-      <SharedSettings key={JSON.stringify(data.engine)} view={data} onView={setData} />
     </div>
   )
 }

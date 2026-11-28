@@ -40,7 +40,7 @@ function DownloadJobs() {
     return error ? <ErrorAlert text={error} /> : <Spinner />
   }
   if (!data.configured) {
-    return <Setup title="No download client connected yet" text="Connect your real qBittorrent or SABnzbd to follow downloads here." to="/clients" link="Go to Download clients" />
+    return <Setup title="No download client connected yet" text="Connect your real qBittorrent or SABnzbd in the settings to follow downloads here." to="/settings" link="Go to Settings" />
   }
   if (data.profiles === 0) {
     return <Setup title="No profiles yet" text="Add a profile to choose which category to watch and transcode." to="/profiles" link="Go to Profiles" />
