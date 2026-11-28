@@ -231,3 +231,11 @@ Idea from the user: transcode profiles, each linked to a download category, so m
 - Shared by all profiles: working folder, queue limits, failure policy and the progress split, because there is one GPU and one scratch folder.
 - One category per profile and one profile per category. Categories with no profile are passed through untouched.
 - An existing single-policy install is migrated to a profile named "Default".
+
+## 17. The transcoded file is moved, not copied
+
+The user does not want the transcoded file left in the finished/output folder: it should be moved into the library by HolyArrs, while the real download stays untouched in the download client (still seeding).
+
+- *arr apps only move a torrent's file when the client reports it as safe to move (stopped or paused after seeding, seed limits met). While it looks like it is still seeding they hardlink or copy and leave the original. So a finished job is reported as `stoppedUP` (qBittorrent 5) or `pausedUP`, with ratio and seeding time high enough to meet the seed limits.
+- When HolyArrs then removes the download, we must not forward that delete to the real client for a published job: it would stop the seeding, and `deleteFiles=true` would delete the original. We delete our own output leftovers and remember the job as handled. Deletes of unfinished jobs (a cancelled grab) are still forwarded.
+- To be verified with HolyArrs in the stub phase.

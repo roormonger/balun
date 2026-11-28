@@ -219,7 +219,9 @@ Crash recovery on startup:
 - Jobs in `downloading`: resume mirroring on the next poll.
 
 Removal (manager sends delete):
-- Kill any running ffmpeg for the job, delete `out_dir` and temp files, forward delete to the real client (honouring `deleteFiles` as sent), remove DB rows (keep one `history` row).
+- Kill any running ffmpeg for the job, delete `out_dir` and temp files, remove DB rows (keep one `history` row).
+- **Not yet published** (the user cancelled a grab): also forward the delete to the real client, honouring `deleteFiles` as sent.
+- **Published** (the manager imported the file and is cleaning up): do NOT forward the delete. The original must keep seeding untouched in the real client, and a forwarded `deleteFiles=true` would destroy it. The real client's own share limits decide when it goes. We remember the hash as handled so it is not picked up again. (A setting to also remove the real torrent can be added later; default off.)
 
 ---
 
@@ -231,7 +233,7 @@ The front door answers from our DB plus a fresh poll of the real client (poll in
 |---|---|---|---|
 | downloading | real client's state, passed through | `real * download_share` | real client's |
 | scanning / queued / processing | `downloading` | `download_share + enc_progress * encode_share`, capped at 0.999 | real client's (nothing imports yet) |
-| published (output) | `uploading` if real client is seeding, else `stalledUP` | 1.0 | `save_path` = `output_dir`, `content_path` = our job folder |
+| published (output) | `stoppedUP` (qBittorrent 5; `pausedUP` on older versions), with `ratio` and `seeding_time` reported at or above the seed limits | 1.0 | `save_path` = `output_dir`, `content_path` = our job folder |
 | published (passthrough) | real client's state | 1.0 | real client's paths |
 
 Other fields while in the processing band:
@@ -241,6 +243,8 @@ Other fields while in the processing band:
 - `completion_on`: -1 until published, then the real completion time (UNVERIFIED which timestamp HolyArrs prefers).
 - Reported progress is monotonic: store `max_reported_progress` and never go below it.
 - `files` (from `/torrents/files`): while processing, the real client's file list; after publish, our output files with `progress: 1`.
+
+**Move, not copy (decided).** The transcoded file in the output folder is only a hand-off: it must end up in the library and leave the output folder, while the real download stays untouched and seeding in the real client. Sonarr and Radarr only *move* a torrent's file when the client reports it as safe to move (stopped/paused after seeding and the seed limits reached); while a torrent looks like it is still seeding they hardlink or copy and leave the original behind. So a published job is reported as `stoppedUP`/`pausedUP`, with its ratio and seeding time reported high enough to satisfy the seed limits (those come from the real client's preferences, which we pass through). The real torrent keeps seeding regardless: this only describes our emulated copy. UNVERIFIED for HolyArrs: the stub phase must check that it moves the file and then sends a delete.
 
 UNVERIFIED and to test first: whether HolyArrs imports on `uploading`/`stalledUP`/`pausedUP`, whether it has a stall timeout for long `downloading` items, and which timestamp it reads for completion.
 
