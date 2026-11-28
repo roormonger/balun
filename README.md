@@ -82,3 +82,10 @@ docker run -p 8080:8080 -p 8081:8081 `
 ```
 
 The image builds the React app in a Node stage first, then the Go binary.
+
+## Deploying from GitHub
+
+Every push to `main` runs the tests and publishes `ghcr.io/roormonger/holy-transcode:latest`
+(plus a short-sha tag, and a version tag for `v*` tags) via `.github/workflows/docker.yml`.
+`docker-compose.yml` is a ready stack for Dockhand: edit the host paths, deploy, and
+redeploy (pull) after a new build to update.

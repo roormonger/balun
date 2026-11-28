@@ -1,0 +1,25 @@
+# Stack for Dockhand (or `docker compose up -d`). Adjust the host paths on the left.
+services:
+  holy-transcode:
+    image: ghcr.io/roormonger/holy-transcode:latest
+    container_name: holy-transcode
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # web GUI
+      - "8081:8081"   # emulated qBittorrent (point HolyArrs here)
+    volumes:
+      - holy-transcode-data:/data
+      - /path/to/downloads:/downloads:ro
+      - /path/to/transcoded:/transcoded
+      - /path/to/scratch:/work
+    # GPU access arrives with the pipeline phase:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu, video]
+
+volumes:
+  holy-transcode-data:
