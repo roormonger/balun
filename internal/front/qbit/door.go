@@ -7,16 +7,12 @@
 package qbit
 
 import (
-	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"io"
-	"mime"
-	"mime/multipart"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +20,7 @@ import (
 
 	backend "holytranscode/internal/backend/qbit"
 	"holytranscode/internal/config"
+	"holytranscode/internal/front/frontutil"
 	"holytranscode/internal/store"
 )
 
@@ -50,32 +47,15 @@ func New(cfg *config.Service, prov *backend.Provider, st *store.Store) *Door {
 	return &Door{cfg: cfg, prov: prov, st: st, sessions: map[string]time.Time{}}
 }
 
-type statusWriter struct {
-	http.ResponseWriter
-	status int
-}
-
-func (w *statusWriter) WriteHeader(code int) {
-	w.status = code
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusWriter) Write(b []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.ResponseWriter.Write(b)
-}
-
 // ServeHTTP implements http.Handler.
 func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	w := &statusWriter{ResponseWriter: rw}
+	w := &frontutil.StatusWriter{ResponseWriter: rw}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		http.Error(w, "request body too large or unreadable", http.StatusBadRequest)
-		d.log(r, w.status, start, "bad body", "")
+		d.log(r, w.Status, start, "bad body", "")
 		return
 	}
 
@@ -95,12 +75,12 @@ func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		note = "no session"
 	default:
 		note = "passthrough"
-		detail = summarize(r, body)
+		detail = frontutil.Summarize(r, body)
 		if msg := d.forward(w, r, body); msg != "" {
 			note = msg
 		}
 	}
-	d.log(r, w.status, start, note, detail)
+	d.log(r, w.Status, start, note, detail)
 }
 
 func (d *Door) log(r *http.Request, status int, start time.Time, note, detail string) {
@@ -108,7 +88,7 @@ func (d *Door) log(r *http.Request, status int, start time.Time, note, detail st
 		Source: Source,
 		Method: r.Method,
 		Path:   r.URL.Path,
-		Query:  truncate(r.URL.RawQuery, 300),
+		Query:  frontutil.Truncate(r.URL.RawQuery, 300),
 		Status: status,
 		MS:     time.Since(start).Milliseconds(),
 		Note:   note,
@@ -123,7 +103,7 @@ func (d *Door) handleLogin(w http.ResponseWriter, r *http.Request, body []byte) 
 	ok := e.Username != "" && e.Password != "" &&
 		subtle.ConstantTimeCompare([]byte(user), []byte(e.Username)) == 1 &&
 		subtle.ConstantTimeCompare([]byte(pass), []byte(e.Password)) == 1
-	detail = "username=" + truncate(user, 40)
+	detail = "username=" + frontutil.Truncate(user, 40)
 	w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
 	if !ok {
 		// qBittorrent answers 200 with "Fails." for bad credentials.
@@ -190,7 +170,7 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte) stri
 	resp, err := cl.Do(r.Context(), r.Method, r.URL.RequestURI(), r.Header, body)
 	if err != nil {
 		http.Error(w, "backend error: "+err.Error(), http.StatusBadGateway)
-		return "backend error: " + truncate(err.Error(), 120)
+		return "backend error: " + frontutil.Truncate(err.Error(), 120)
 	}
 	defer resp.Body.Close()
 	for k, vv := range resp.Header {
@@ -207,62 +187,4 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte) stri
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 	return ""
-}
-
-// summarize returns a short, secret-free description of a request body for the log.
-// URLs/magnets are reduced to their length (they can carry tracker passkeys) and
-// uploaded files to their name and size.
-func summarize(r *http.Request, body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	mt, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	var parts []string
-	switch {
-	case mt == "application/x-www-form-urlencoded":
-		form, err := url.ParseQuery(string(body))
-		if err != nil {
-			return "unparseable form"
-		}
-		keys := make([]string, 0, len(form))
-		for k := range form {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			parts = append(parts, k+"="+safeValue(k, form.Get(k)))
-		}
-	case strings.HasPrefix(mt, "multipart/") && params["boundary"] != "":
-		mr := multipart.NewReader(bytes.NewReader(body), params["boundary"])
-		for i := 0; i < 50; i++ {
-			p, err := mr.NextPart()
-			if err != nil {
-				break
-			}
-			data, _ := io.ReadAll(io.LimitReader(p, 1<<20))
-			if p.FileName() != "" {
-				parts = append(parts, p.FormName()+"=<file "+truncate(p.FileName(), 60)+", "+strconv.Itoa(len(data))+" bytes>")
-			} else {
-				parts = append(parts, p.FormName()+"="+safeValue(p.FormName(), string(data)))
-			}
-		}
-	default:
-		return mt + ", " + strconv.Itoa(len(body)) + " bytes"
-	}
-	return truncate(strings.Join(parts, " "), 600)
-}
-
-func safeValue(key, v string) string {
-	switch strings.ToLower(key) {
-	case "password", "urls", "url", "cookie":
-		return "<" + strconv.Itoa(len(v)) + " chars>"
-	}
-	return truncate(v, 80)
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }

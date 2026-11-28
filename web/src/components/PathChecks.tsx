@@ -16,7 +16,8 @@ export function MappingResult({ report }: { report: PathsReport }) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-separator p-3 text-sm">
       {report.mappings.map((m) => (
-        <div key={m.client} className="flex flex-wrap items-center gap-2">
+        <div key={m.source + m.client} className="flex flex-wrap items-center gap-2">
+          <span className="text-muted">{m.source}</span>
           <span className={mono}>{m.client}</span>
           <span className="text-muted">→</span>
           <span className={mono}>{m.app}</span>
@@ -29,13 +30,13 @@ export function MappingResult({ report }: { report: PathsReport }) {
             {p.name} <span className="font-normal text-muted">(category {p.category})</span>
           </div>
           {p.samples.map((s) => (
-            <div key={s.clientPath} className="flex flex-col gap-1 pl-3">
+            <div key={s.source + s.clientPath} className="flex flex-col gap-1 pl-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{s.name}</span>
                 <Ok ok={s.exists} yes="found" no="not found" />
               </div>
               <div className="text-muted">
-                qBittorrent says <span className={mono}>{s.clientPath}</span>
+                {s.source} says <span className={mono}>{s.clientPath}</span>
               </div>
               <div className="text-muted">
                 this app looks at <span className={mono}>{s.appPath}</span>

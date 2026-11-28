@@ -1,4 +1,5 @@
-import { Card, Chip, Spinner, Table } from '@heroui/react'
+import { Button, Card, Chip, Spinner, Table } from '@heroui/react'
+import { useState } from 'react'
 import type { RequestsResponse } from '../api'
 import { usePoll } from '../usePoll'
 import { ErrorAlert } from './Jobs'
@@ -18,18 +19,37 @@ function Status({ code }: { code: number }) {
 }
 
 export default function RequestLog() {
-  const { data, error } = usePoll<RequestsResponse>('/requests', 3000)
-  if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
+  const [source, setSource] = useState<'qbit' | 'sab'>('qbit')
+  const { data, error } = usePoll<RequestsResponse>(`/requests?source=${source}`, 3000)
+  const label = source === 'qbit' ? 'qBittorrent' : 'SABnzbd'
 
   return (
     <div className="flex flex-col gap-5">
-      <h1 className="text-xl font-semibold">Request log</h1>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-xl font-semibold">Request log</h1>
+        <div className="flex gap-2">
+          <Button size="sm" variant={source === 'qbit' ? 'primary' : 'secondary'} onPress={() => setSource('qbit')}>
+            qBittorrent
+          </Button>
+          <Button size="sm" variant={source === 'sab' ? 'primary' : 'secondary'} onPress={() => setSource('sab')}>
+            SABnzbd
+          </Button>
+        </div>
+      </div>
+      {!data ? (error ? <ErrorAlert text={error} /> : <Spinner />) : <Logs data={data} label={label} />}
+    </div>
+  )
+}
+
+function Logs({ data, label }: { data: RequestsResponse; label: string }) {
+  return (
+    <>
 
       <Card>
         <Card.Header>
           <Card.Title>Endpoints the manager has called</Card.Title>
           <Card.Description>
-            This is how we find out which parts of the qBittorrent API need real emulation in later phases.
+            This is how we find out which parts of the {label} API need real emulation in later phases.
           </Card.Description>
         </Card.Header>
         <Card.Content>
@@ -97,6 +117,6 @@ export default function RequestLog() {
           </Table>
         </Card.Content>
       </Card>
-    </div>
+    </>
   )
 }

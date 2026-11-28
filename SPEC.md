@@ -430,6 +430,8 @@ All must pass, else the file is `failed` (and fail-open per section 5):
 
 ## 11. Emulated qBittorrent API (front door)
 
+> **Update (SABnzbd front door).** A second front door emulates SABnzbd on its own port (default 8082, `SAB_LISTEN`), next to the qBittorrent one. HolyArrs sends usenet Releases to usenet downloaders only, so this door serves real SABnzbd grabs, while torrent grabs keep using the qBittorrent door. Both doors are passthroughs for now: HolyArrs authenticates with a key set in the GUI (the emulated key), the door forwards to the real SABnzbd with the real key swapped in (query, form body and multipart field), `mode=version` is open and `mode=auth` is answered locally, everything is logged with keys and NZB links hidden, and the logged path includes the mode. A profile can have a torrent category, a usenet category, or both; each is picked from the real client's own list. Planned for the pipeline phase: a finished usenet download is shown in the history list as "Extracting" while the transcode runs (unpacking at 100% does not count as a stall in HolyArrs), then as Completed with the output folder as its `storage`; HolyArrs then moves the file and clears the job, and we delete only our own output (never the real SABnzbd job unless it is ours to delete).
+
 Base path `/api/v2`. Cookie session (`SID`) after `auth/login`. All endpoints return qBittorrent's usual shapes. **UNVERIFIED**: this table is from general qBittorrent WebAPI knowledge and the endpoint list recorded in `holy-transcode-idea.md` section 8; phase 1 includes a request log so unknown endpoints are discovered and added.
 
 Default behaviour for any endpoint not in the table: forward to the real client untouched (passthrough) and log it.

@@ -15,9 +15,11 @@ import (
 	"time"
 
 	backend "holytranscode/internal/backend/qbit"
+	sabbackend "holytranscode/internal/backend/sab"
 	"holytranscode/internal/config"
 	"holytranscode/internal/ffmpeg"
 	front "holytranscode/internal/front/qbit"
+	sabfront "holytranscode/internal/front/sab"
 	"holytranscode/internal/pathmap"
 	"holytranscode/internal/store"
 )
@@ -30,21 +32,26 @@ type Server struct {
 	cfg       *config.Service
 	st        *store.Store
 	prov      *backend.Provider
+	sabProv   *sabbackend.Provider
 	frontPort string
+	sabPort   string
 	static    fs.FS
 	tools     *ffmpeg.Tools
 }
 
-// New builds the GUI server. frontAddr is the listen address of the emulated
-// qBittorrent (used only to tell the user which port to give HolyArrs).
-func New(cfg *config.Service, st *store.Store, prov *backend.Provider, frontAddr string) (*Server, error) {
+// New builds the GUI server. frontAddr and sabAddr are the listen addresses of the
+// emulated qBittorrent and SABnzbd (used only to tell the user which port to give HolyArrs).
+func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *sabbackend.Provider, frontAddr, sabAddr string) (*Server, error) {
 	sub, err := fs.Sub(distFS, "dist")
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, st: st, prov: prov, static: sub, tools: ffmpeg.FromEnv()}
+	s := &Server{cfg: cfg, st: st, prov: prov, sabProv: sabProv, static: sub, tools: ffmpeg.FromEnv()}
 	if _, port, err := net.SplitHostPort(frontAddr); err == nil {
 		s.frontPort = port
+	}
+	if _, port, err := net.SplitHostPort(sabAddr); err == nil {
+		s.sabPort = port
 	}
 	return s, nil
 }
@@ -56,6 +63,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/clients", s.clients)
 	mux.HandleFunc("PUT /api/clients/qbit", s.saveQbit)
 	mux.HandleFunc("POST /api/clients/qbit/test", s.testQbit)
+	mux.HandleFunc("PUT /api/clients/sab", s.saveSab)
+	mux.HandleFunc("POST /api/clients/sab/test", s.testSab)
+	mux.HandleFunc("PUT /api/clients/emulated-sab", s.saveEmulatedSab)
 	mux.HandleFunc("PUT /api/clients/pathmap", s.savePathMap)
 	mux.HandleFunc("POST /api/paths/check", s.checkPaths)
 	mux.HandleFunc("PUT /api/clients/emulated", s.saveEmulated)
@@ -157,13 +167,20 @@ func ctx(r *http.Request) (context.Context, context.CancelFunc) {
 
 // job is a download being tracked, with the profile it belongs to.
 type job struct {
-	backend.Torrent
-	Profile   string `json:"profile"`
-	ProfileID string `json:"profileId"`
+	Client    string  `json:"client"` // qbit | sab
+	ID        string  `json:"hash"`
+	Name      string  `json:"name"`
+	Category  string  `json:"category"`
+	State     string  `json:"state"`
+	Progress  float64 `json:"progress"`
+	Size      int64   `json:"size"`
+	DLSpeed   int64   `json:"dlspeed"`
+	Profile   string  `json:"profile"`
+	ProfileID string  `json:"profileId"`
 }
 
 // jobs lists only the downloads in a category that has a profile: those are the ones
-// this app will transcode. Everything else in qBittorrent is not our concern.
+// this app will transcode. Everything else in the download clients is not our concern.
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 	profiles := s.cfg.Profiles()
 	out := struct {
@@ -173,25 +190,39 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 		Jobs       []job  `json:"jobs"`
 	}{Profiles: len(profiles), Jobs: []job{}}
 
-	cl, err := s.prov.Client()
-	if err != nil {
-		out.Error = err.Error()
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
-	out.Configured = true
+	var errs []string
 	c, cancel := ctx(r)
 	defer cancel()
+
+	qcl, qerr := s.prov.Client()
+	scl, serr := s.sabProv.Client()
+	out.Configured = qerr == nil || serr == nil
+	if !out.Configured {
+		errs = append(errs, qerr.Error())
+	}
 	for _, p := range profiles {
-		ts, err := cl.TorrentsInCategory(c, p.Category)
-		if err != nil {
-			out.Error = err.Error()
-			break
+		if qerr == nil && p.Category != "" {
+			ts, err := qcl.TorrentsInCategory(c, p.Category)
+			if err != nil {
+				errs = append(errs, err.Error())
+			}
+			for _, t := range ts {
+				out.Jobs = append(out.Jobs, job{Client: "qbit", ID: t.Hash, Name: t.Name, Category: t.Category, State: t.State,
+					Progress: t.Progress, Size: t.Size, DLSpeed: t.DLSpeed, Profile: p.Name, ProfileID: p.ID})
+			}
 		}
-		for _, t := range ts {
-			out.Jobs = append(out.Jobs, job{Torrent: t, Profile: p.Name, ProfileID: p.ID})
+		if serr == nil && p.SabCategory != "" {
+			js, err := scl.JobsInCategory(c, p.SabCategory)
+			if err != nil {
+				errs = append(errs, err.Error())
+			}
+			for _, j := range js {
+				out.Jobs = append(out.Jobs, job{Client: "sab", ID: j.ID, Name: j.Name, Category: j.Category, State: j.State,
+					Progress: j.Progress, Size: j.Size, Profile: p.Name, ProfileID: p.ID})
+			}
 		}
 	}
+	out.Error = strings.Join(errs, "; ")
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -199,25 +230,33 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 
 type clientsView struct {
 	Qbit struct {
-		URL             string         `json:"url"`
-		Username        string         `json:"username"`
-		HasPassword     bool           `json:"hasPassword"`
-		Connected       bool           `json:"connected"`
-		Version         string         `json:"version"`
-		ConnError       string         `json:"connError"`
-		Categories      []string       `json:"categories"`
-		CategoryError   string         `json:"categoryError"`
-		Category        string         `json:"category"`
-		CategoryMissing bool           `json:"categoryMissing"`
-		PathMap         []pathmap.Rule `json:"pathMap"`
+		URL         string         `json:"url"`
+		Username    string         `json:"username"`
+		HasPassword bool           `json:"hasPassword"`
+		Connected   bool           `json:"connected"`
+		Version     string         `json:"version"`
+		ConnError   string         `json:"connError"`
+		PathMap     []pathmap.Rule `json:"pathMap"`
 	} `json:"qbit"`
 	Emulated struct {
 		Username    string `json:"username"`
 		HasPassword bool   `json:"hasPassword"`
 	} `json:"emulated"`
+	Sab struct {
+		URL       string         `json:"url"`
+		HasKey    bool           `json:"hasKey"`
+		Connected bool           `json:"connected"`
+		Version   string         `json:"version"`
+		ConnError string         `json:"connError"`
+		PathMap   []pathmap.Rule `json:"pathMap"`
+	} `json:"sab"`
+	EmulatedSab struct {
+		HasKey bool `json:"hasKey"`
+	} `json:"emulatedSab"`
 	Front struct {
-		Host string `json:"host"`
-		Port string `json:"port"`
+		Host    string `json:"host"`
+		Port    string `json:"port"`
+		SabPort string `json:"sabPort"`
 	} `json:"front"`
 	SetupDone bool `json:"setupDone"`
 }
@@ -231,7 +270,10 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 	v.Qbit.PathMap = append([]pathmap.Rule{}, cfg.Qbit.PathMap...)
 	v.Emulated.Username = cfg.Emulated.Username
 	v.Emulated.HasPassword = cfg.Emulated.Password != ""
-	v.Front.Port = s.frontPort
+	v.Sab.URL, v.Sab.HasKey = cfg.Sab.URL, cfg.Sab.APIKey != ""
+	v.Sab.PathMap = append([]pathmap.Rule{}, cfg.Sab.PathMap...)
+	v.EmulatedSab.HasKey = cfg.EmulatedSab.APIKey != ""
+	v.Front.Port, v.Front.SabPort = s.frontPort, s.sabPort
 	v.Front.Host = r.Host
 	if h, _, err := net.SplitHostPort(r.Host); err == nil {
 		v.Front.Host = h
@@ -246,8 +288,18 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 			v.Qbit.Connected, v.Qbit.Version = true, ver
 		}
 	}
-	v.SetupDone = v.Qbit.Connected && len(s.cfg.Profiles()) > 0 &&
-		cfg.Emulated.Username != "" && cfg.Emulated.Password != ""
+	if cl, err := s.sabProv.Client(); err == nil {
+		c, cancel := ctx(r)
+		defer cancel()
+		if ver, err := cl.Version(c); err != nil {
+			v.Sab.ConnError = err.Error()
+		} else {
+			v.Sab.Connected, v.Sab.Version = true, ver
+		}
+	}
+	qbitReady := v.Qbit.Connected && cfg.Emulated.Username != "" && cfg.Emulated.Password != ""
+	sabReady := v.Sab.Connected && cfg.EmulatedSab.APIKey != ""
+	v.SetupDone = (qbitReady || sabReady) && len(s.cfg.Profiles()) > 0
 	return v
 }
 
@@ -311,6 +363,91 @@ func (s *Server) saveQbit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildClients(r))
 }
 
+type sabForm struct {
+	URL    string `json:"url"`
+	APIKey string `json:"apiKey"`
+}
+
+// resolve fills a blank key from the saved settings ("keep the saved one").
+func (f *sabForm) resolve(saved config.Sab) {
+	f.URL = strings.TrimSpace(f.URL)
+	f.APIKey = strings.TrimSpace(f.APIKey)
+	if f.APIKey == "" {
+		f.APIKey = saved.APIKey
+	}
+}
+
+func (s *Server) testSab(w http.ResponseWriter, r *http.Request) {
+	var f sabForm
+	if !readJSON(w, r, &f) {
+		return
+	}
+	f.resolve(s.cfg.Get().Sab)
+	cl, err := sabbackend.New(f.URL, f.APIKey)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	c, cancel := ctx(r)
+	defer cancel()
+	v, err := cl.Version(c)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"version": v})
+}
+
+func (s *Server) saveSab(w http.ResponseWriter, r *http.Request) {
+	var f sabForm
+	if !readJSON(w, r, &f) {
+		return
+	}
+	f.resolve(s.cfg.Get().Sab)
+	if _, err := sabbackend.New(f.URL, f.APIKey); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if f.APIKey == "" {
+		writeErr(w, http.StatusBadRequest, "SABnzbd's API key is required (Config > General in SABnzbd)")
+		return
+	}
+	if err := s.cfg.Update(func(c *config.Settings) { c.Sab.URL, c.Sab.APIKey = f.URL, f.APIKey }); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildClients(r))
+}
+
+func (s *Server) saveEmulatedSab(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		APIKey string `json:"apiKey"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	f.APIKey = strings.TrimSpace(f.APIKey)
+	if f.APIKey == "" {
+		f.APIKey = s.cfg.Get().EmulatedSab.APIKey
+	}
+	switch {
+	case f.APIKey == "":
+		writeErr(w, http.StatusBadRequest, "API key is required")
+		return
+	case len(f.APIKey) < 8:
+		writeErr(w, http.StatusBadRequest, "make the API key at least 8 characters (use Generate)")
+		return
+	case strings.ContainsAny(f.APIKey, " &=?#%+\r\n"):
+		writeErr(w, http.StatusBadRequest, "the API key may only use letters, digits and - _ . characters")
+		return
+	}
+	if err := s.cfg.Update(func(c *config.Settings) { c.EmulatedSab.APIKey = f.APIKey }); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildClients(r))
+}
+
 func (s *Server) saveEmulated(w http.ResponseWriter, r *http.Request) {
 	var f struct {
 		Username string `json:"username"`
@@ -341,12 +478,16 @@ func (s *Server) saveEmulated(w http.ResponseWriter, r *http.Request) {
 // ---- request log -------------------------------------------------------
 
 func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
-	eps, err := s.st.EndpointSummaries(front.Source)
+	source := front.Source
+	if r.URL.Query().Get("source") == "sab" {
+		source = sabfront.Source
+	}
+	eps, err := s.st.EndpointSummaries(source)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	reqs, err := s.st.ListRequests(200)
+	reqs, err := s.st.ListRequestsFor(source, 200)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -384,6 +525,21 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		} else {
 			add(true, "Real qBittorrent", "connected, version "+v)
 			s.profileHealth(cl, c, add)
+		}
+	}
+	if scl, err := s.sabProv.Client(); err == nil {
+		c, cancel := ctx(r)
+		defer cancel()
+		if v, err := scl.Version(c); err != nil {
+			add(false, "Real SABnzbd", err.Error())
+		} else {
+			add(true, "Real SABnzbd", "connected, version "+v)
+			s.sabProfileHealth(scl, c, add)
+		}
+		if cfg.EmulatedSab.APIKey == "" {
+			add(false, "Emulated SABnzbd", "the API key for HolyArrs is not set; requests will be refused")
+		} else {
+			add(true, "Emulated SABnzbd", "API key set; listening on port "+s.sabPort)
 		}
 	}
 	if len(s.cfg.Profiles()) == 0 {

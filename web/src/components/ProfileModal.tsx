@@ -34,6 +34,72 @@ export function ProfileModal({
   )
 }
 
+const NONE = '__none'
+
+// A dropdown over a client's own categories, with "None" to leave this client out.
+function CategoryPick({
+  label,
+  hint,
+  value,
+  categories,
+  usedBy,
+  error,
+  onChange,
+}: {
+  label: string
+  hint: string
+  value: string
+  categories: string[]
+  usedBy: Map<string, string>
+  error?: string
+  onChange: (v: string) => void
+}) {
+  const known = categories.includes(value)
+  const options = value && !known ? [value, ...categories] : categories
+  return (
+    <div className="flex flex-col gap-1">
+      {options.length > 0 ? (
+        <Select
+          className="max-w-xs"
+          variant="secondary"
+          placeholder="None"
+          value={value || NONE}
+          onChange={(k) => onChange(String(k) === NONE ? '' : String(k))}
+        >
+          <Label>{label}</Label>
+          <Select.Trigger>
+            <Select.Value />
+            <Select.Indicator />
+          </Select.Trigger>
+          <Description>{hint}</Description>
+          <Select.Popover>
+            <ListBox disabledKeys={[...usedBy.keys()]}>
+              <ListBox.Item id={NONE} textValue="None">
+                None
+                <ListBox.ItemIndicator />
+              </ListBox.Item>
+              {options.map((c) => (
+                <ListBox.Item key={c} id={c} textValue={c}>
+                  {c}
+                  {usedBy.has(c) && <span className="text-muted"> (used by {usedBy.get(c)})</span>}
+                  {value === c && !known && <span className="text-danger"> (no longer there)</span>}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          </Select.Popover>
+        </Select>
+      ) : (
+        <>
+          <span className="text-sm font-medium">{label}</span>
+          <p className="text-sm text-muted">{hint}</p>
+        </>
+      )}
+      {error && options.length === 0 && <p className="text-sm text-danger">{error}</p>}
+    </div>
+  )
+}
+
 function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; onView: (v: ProfilesView) => void; onClose: () => void; initial: Profile; isNew: boolean }) {
   const [p, setP] = useState<Profile>(() => structuredClone(initial))
   // The two list fields are edited as text and only split when saved.
@@ -52,9 +118,9 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
   const current = (): Profile => ({ ...p, files: { extensions: list(exts) }, languages: { ...p.languages, keep: list(langs) } })
 
   // Categories already taken by another profile cannot be chosen again.
-  const usedBy = new Map(view.profiles.filter((o) => o.id !== initial.id).map((o) => [o.category, o.name]))
-  const known = view.categories.includes(p.category)
-  const options = p.category && !known ? [p.category, ...view.categories] : view.categories
+  const others = view.profiles.filter((o) => o.id !== initial.id)
+  const usedBy = new Map(others.filter((o) => o.category).map((o) => [o.category, o.name]))
+  const sabUsedBy = new Map(others.filter((o) => o.sabCategory).map((o) => [o.sabCategory, o.name]))
 
   async function save() {
     setBusy('save')
@@ -111,36 +177,15 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
             <Input variant="secondary" placeholder="Movies" />
           </TextField>
 
-          {view.categoriesError && <p className="text-sm text-danger">{view.categoriesError}</p>}
-          {options.length > 0 && (
-            <Select
-              className="max-w-xs"
-              variant="secondary"
-              placeholder="Choose a category…"
-              value={p.category || null}
-              onChange={(k) => edit((c) => (c.category = String(k)))}
-            >
-              <Label>Download category</Label>
-              <Select.Trigger>
-                <Select.Value />
-                <Select.Indicator />
-              </Select.Trigger>
-              <Description>Use the same category on the matching HolyArrs downloader.</Description>
-              <Select.Popover>
-                <ListBox disabledKeys={[...usedBy.keys()]}>
-                  {options.map((c) => (
-                    <ListBox.Item key={c} id={c} textValue={c}>
-                      {c}
-                      {usedBy.has(c) && <span className="text-muted"> (used by {usedBy.get(c)})</span>}
-                      {p.category === c && !known && <span className="text-danger"> (no longer in qBittorrent)</span>}
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  ))}
-                </ListBox>
-              </Select.Popover>
-            </Select>
-          )}
-          {view.connected && view.categories.length === 0 && <p className="text-sm text-muted">qBittorrent has no categories yet. Create one below.</p>}
+          <CategoryPick
+            label="Torrent category (qBittorrent)"
+            hint="Downloads with this category in qBittorrent use this profile. Use the same category on HolyArrs's qBittorrent downloader."
+            value={p.category}
+            categories={view.categories}
+            usedBy={usedBy}
+            error={view.categoriesError}
+            onChange={(v) => edit((c) => (c.category = v))}
+          />
           {view.connected && (
             <div className="flex items-end gap-2">
               <TextField className="max-w-xs flex-1" value={newCat} onChange={setNewCat}>
@@ -152,6 +197,16 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
               </Button>
             </div>
           )}
+          <CategoryPick
+            label="Usenet category (SABnzbd)"
+            hint="Downloads with this category in SABnzbd use this profile. Create the category in SABnzbd first (Config > Categories)."
+            value={p.sabCategory}
+            categories={view.sabCategories}
+            usedBy={sabUsedBy}
+            error={view.sabCategoriesError}
+            onChange={(v) => edit((c) => (c.sabCategory = v))}
+          />
+          <p className="text-sm text-muted">Pick a torrent category, a usenet category, or both. A profile needs at least one.</p>
         </Group>
 
         <Group title="Files and languages" description="Which files in a job get processed, and which audio and subtitle tracks stay.">

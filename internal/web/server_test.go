@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	backend "holytranscode/internal/backend/qbit"
+	sabbackend "holytranscode/internal/backend/sab"
 	"holytranscode/internal/config"
 	"holytranscode/internal/store"
 	"holytranscode/internal/testutil"
@@ -19,21 +21,29 @@ import (
 
 func setup(t *testing.T) (*httptest.Server, *config.Service, *testutil.FakeQbit) {
 	t.Helper()
+	srv, cfg, fake, _ := setupBoth(t)
+	return srv, cfg, fake
+}
+
+func setupBoth(t *testing.T) (*httptest.Server, *config.Service, *testutil.FakeQbit, *testutil.FakeSab) {
+	t.Helper()
 	fake := testutil.NewFakeQbit()
 	t.Cleanup(fake.Close)
+	fsab := testutil.NewFakeSab()
+	t.Cleanup(fsab.Close)
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	cfg, _ := config.Load(st)
-	gui, err := web.New(cfg, st, backend.NewProvider(cfg), ":8081")
+	gui, err := web.New(cfg, st, backend.NewProvider(cfg), sabbackend.NewProvider(cfg), ":8081", ":8082")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(gui.Handler())
 	t.Cleanup(srv.Close)
-	return srv, cfg, fake
+	return srv, cfg, fake, fsab
 }
 
 // call sends a JSON request and returns the status and decoded body.
@@ -285,5 +295,159 @@ func TestProfilesAPI(t *testing.T) {
 	}
 	if code, _ = call(t, "DELETE", api+"/profiles/"+saved.ID, nil); code != 404 {
 		t.Fatalf("deleting twice: %d", code)
+	}
+}
+
+func TestSabSetupProfilesJobsAndHealth(t *testing.T) {
+	srv, cfg, _, fsab := setupBoth(t)
+	api := srv.URL + "/api"
+
+	// a wrong key is reported in SABnzbd's own words and nothing is saved
+	code, out := call(t, "POST", api+"/clients/sab/test", map[string]string{"url": fsab.URL, "apiKey": "wrong"})
+	if code == 200 || !strings.Contains(out["error"].(string), "API Key Incorrect") || cfg.Get().Sab.URL != "" {
+		t.Fatalf("bad key: %d %v", code, out["error"])
+	}
+	if code, out = call(t, "POST", api+"/clients/sab/test", map[string]string{"url": fsab.URL, "apiKey": testutil.SabKey}); code != 200 || out["version"] != "4.3.2" {
+		t.Fatalf("good test: %d %v", code, out)
+	}
+	if code, _ = call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL, "apiKey": ""}); code != 400 {
+		t.Fatalf("saving without a key must be refused, got %d", code)
+	}
+	code, out = call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL + "/", "apiKey": testutil.SabKey})
+	if code != 200 || cfg.Get().Sab.URL != fsab.URL || cfg.Get().Sab.APIKey != testutil.SabKey {
+		t.Fatalf("save: %d %+v", code, cfg.Get().Sab)
+	}
+	sv := out["sab"].(map[string]any)
+	if sv["connected"] != true || sv["version"] != "4.3.2" || sv["hasKey"] != true {
+		t.Fatalf("sab view: %v", sv)
+	}
+	// a blank key keeps the saved one
+	call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL, "apiKey": ""})
+	if cfg.Get().Sab.APIKey != testutil.SabKey {
+		t.Fatal("blank key wiped the saved one")
+	}
+
+	// the key HolyArrs uses: validated, and blank keeps the saved one
+	for _, bad := range []string{"", "short", "has space in it", "a&b=c-longenough"} {
+		if code, _ = call(t, "PUT", api+"/clients/emulated-sab", map[string]string{"apiKey": bad}); code != 400 {
+			t.Fatalf("key %q accepted (%d)", bad, code)
+		}
+	}
+	if code, _ = call(t, "PUT", api+"/clients/emulated-sab", map[string]string{"apiKey": "holy-key-1234"}); code != 200 || cfg.Get().EmulatedSab.APIKey != "holy-key-1234" {
+		t.Fatalf("emulated key: %d", code)
+	}
+	call(t, "PUT", api+"/clients/emulated-sab", map[string]string{"apiKey": ""})
+	if cfg.Get().EmulatedSab.APIKey != "holy-key-1234" {
+		t.Fatal("blank key wiped the emulated key")
+	}
+	if _, out = call(t, "GET", api+"/clients", nil); out["setupDone"] != false {
+		t.Fatal("setup is not done without a profile")
+	}
+
+	// profiles with a usenet category are checked against SABnzbd's own list
+	_, out = call(t, "GET", api+"/profiles", nil)
+	if out["sabConnected"] != true || len(out["sabCategories"].([]any)) != 2 {
+		t.Fatalf("sab categories (the * catch-all is left out): %v", out["_raw"])
+	}
+	mk := func(name, cat string) config.Profile {
+		p := newProfile(name, "", "/o/"+name)
+		p.SabCategory = cat
+		return p
+	}
+	code, out = call(t, "POST", api+"/profiles", mk("Nope", "typo"))
+	if code != 400 || !strings.Contains(out["error"].(string), "Config > Categories") {
+		t.Fatalf("unknown usenet category: %d %v", code, out["error"])
+	}
+	if code, out = call(t, "POST", api+"/profiles", mk("Usenet", "tv")); code != 200 {
+		t.Fatalf("add usenet profile: %d %v", code, out["error"])
+	}
+	if code, _ = call(t, "POST", api+"/profiles", newProfile("None", "", "/o/none")); code != 400 {
+		t.Fatalf("a profile without any category: %d", code)
+	}
+	if _, out = call(t, "GET", api+"/clients", nil); out["setupDone"] != true {
+		t.Fatalf("setup is done with SABnzbd, its key and a profile: %v", out["_raw"])
+	}
+
+	// jobs: the queue entry of that category, labelled with its client and profile
+	_, out = call(t, "GET", api+"/jobs", nil)
+	jobs := out["jobs"].([]any)
+	if out["configured"] != true || len(jobs) != 1 {
+		t.Fatalf("jobs: %v", out["_raw"])
+	}
+	j := jobs[0].(map[string]any)
+	if j["client"] != "sab" || j["name"] != "Show.S01E01.1080p" || j["profile"] != "Usenet" || j["progress"] != 0.42 {
+		t.Fatalf("job: %v", j)
+	}
+
+	// health has the SABnzbd rows
+	_, out = call(t, "GET", api+"/health", nil)
+	raw := out["_raw"].(string)
+	for _, want := range []string{"Real SABnzbd", "Emulated SABnzbd", "Profile “Usenet” (usenet)"} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("health lacks %q: %s", want, raw)
+		}
+	}
+
+	// no API key ever leaves in a response
+	for _, p := range []string{"/clients", "/jobs", "/health", "/profiles", "/requests"} {
+		_, o := call(t, "GET", api+p, nil)
+		if r := o["_raw"].(string); strings.Contains(r, testutil.SabKey) || strings.Contains(r, "holy-key-1234") {
+			t.Fatalf("%s leaks an API key: %s", p, r)
+		}
+	}
+}
+
+func TestSabPathMappingAndCheck(t *testing.T) {
+	srv, cfg, _, fsab := setupBoth(t)
+	api := srv.URL + "/api"
+	root := t.TempDir()
+	call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL, "apiKey": testutil.SabKey})
+	p := newProfile("Usenet movies", "", filepath.ToSlash(filepath.Join(root, "out")))
+	p.SabCategory = "movies"
+	eng := cfg.Engine()
+	eng.WorkDir = filepath.ToSlash(filepath.Join(root, "work"))
+	if err := cfg.SetEngine(eng); err != nil {
+		t.Skipf("temp dir is not an absolute path on this OS: %v", err)
+	}
+	if code, out := call(t, "POST", api+"/profiles", p); code != 200 {
+		t.Fatalf("add: %d %v", code, out["error"])
+	}
+	prof := func(rep map[string]any) map[string]any { return rep["profiles"].([]any)[0].(map[string]any) }
+
+	// unmapped: the finished download's folder is not found, and the message says why
+	_, rep := call(t, "POST", api+"/paths/check", nil)
+	s0 := prof(rep)["samples"].([]any)[0].(map[string]any)
+	if s0["source"] != "SABnzbd" || s0["exists"] != false || !strings.Contains(s0["error"].(string), "no mapping rule matched") {
+		t.Fatalf("unmapped sample: %v", s0)
+	}
+
+	// map SABnzbd's /downloads to a real folder holding the job's folder
+	dl := filepath.Join(root, "downloads")
+	os.MkdirAll(filepath.Join(dl, "complete", "movies", "Movie.2024.1080p"), 0o755)
+	code, view := call(t, "PUT", api+"/clients/pathmap", map[string]any{"client": "sab", "rules": []map[string]string{{"client": "/downloads/", "app": filepath.ToSlash(dl)}}})
+	if code != 200 || len(view["sab"].(map[string]any)["pathMap"].([]any)) != 1 || len(qbitView(view)["pathMap"].([]any)) != 0 {
+		t.Fatalf("save sab mapping: %d %v", code, view["_raw"])
+	}
+	if cfg.Get().Sab.PathMap[0].Client != "/downloads" {
+		t.Fatalf("not normalised: %+v", cfg.Get().Sab.PathMap)
+	}
+	_, rep = call(t, "POST", api+"/paths/check", nil)
+	s0 = prof(rep)["samples"].([]any)[0].(map[string]any)
+	if s0["exists"] != true || s0["mapped"] != true {
+		t.Fatalf("mapped sample should resolve: %v", s0)
+	}
+	if m := rep["mappings"].([]any)[0].(map[string]any); m["source"] != "SABnzbd" {
+		t.Fatalf("mapping source: %v", m)
+	}
+	if code, _ = call(t, "PUT", api+"/clients/pathmap", map[string]any{"client": "other", "rules": []map[string]string{}}); code != 400 {
+		t.Fatalf("unknown client accepted: %d", code)
+	}
+}
+
+func TestRequestLogCanBeFilteredBySource(t *testing.T) {
+	srv, _, _ := setup(t)
+	_, out := call(t, "GET", srv.URL+"/api/requests?source=sab", nil)
+	if out["requests"] == nil || len(out["requests"].([]any)) != 0 {
+		t.Fatalf("sab log: %v", out["_raw"])
 	}
 }

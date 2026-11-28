@@ -206,3 +206,44 @@ func TestMigrationWithoutCategoryMakesNoProfile(t *testing.T) {
 		t.Fatalf("a policy with no category cannot become a profile: %+v", cfg.Profiles())
 	}
 }
+
+func TestProfileCategoriesPerClient(t *testing.T) {
+	cfg, _, _ := open(t)
+
+	// a usenet-only profile is fine
+	u := profile("Usenet movies", "", "/o/u")
+	u.SabCategory = "movies-nzb"
+	if _, err := cfg.SaveProfile(u); err != nil {
+		t.Fatalf("usenet-only profile: %v", err)
+	}
+	// both categories on one profile is fine too
+	b := profile("Shows", "tv", "/o/s")
+	b.SabCategory = "tv-nzb"
+	if _, err := cfg.SaveProfile(b); err != nil {
+		t.Fatalf("both categories: %v", err)
+	}
+	// but neither is not
+	if _, err := cfg.SaveProfile(profile("None", "", "/o/n")); err == nil {
+		t.Fatal("a profile without any category was accepted")
+	}
+	// the usenet category is unique too, and an empty one never counts as a clash
+	d := profile("Dup", "other", "/o/d")
+	d.SabCategory = "movies-nzb"
+	if _, err := cfg.SaveProfile(d); err == nil || !strings.Contains(err.Error(), "Usenet movies") {
+		t.Fatalf("duplicate usenet category: %v", err)
+	}
+	e := profile("NoSab", "another", "/o/e") // empty SabCategory, like "Usenet movies" has an empty Category
+	if _, err := cfg.SaveProfile(e); err != nil {
+		t.Fatalf("empty categories must not clash: %v", err)
+	}
+
+	if p, ok := cfg.ProfileForSabCategory("tv-nzb"); !ok || p.Name != "Shows" {
+		t.Fatalf("lookup by usenet category: %+v %v", p, ok)
+	}
+	if _, ok := cfg.ProfileForSabCategory(""); ok {
+		t.Fatal("an empty category matched a profile")
+	}
+	if _, ok := cfg.ProfileForCategory(""); ok {
+		t.Fatal("an empty category matched a profile")
+	}
+}

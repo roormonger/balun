@@ -1,6 +1,7 @@
 // Types and helpers for the Go JSON API (see internal/web/server.go).
 
 export interface Job {
+  client: 'qbit' | 'sab'
   hash: string
   name: string
   category: string
@@ -35,7 +36,16 @@ export interface ClientsView {
     pathMap: PathRule[]
   }
   emulated: { username: string; hasPassword: boolean }
-  front: { host: string; port: string }
+  sab: {
+    url: string
+    hasKey: boolean
+    connected: boolean
+    version: string
+    connError: string
+    pathMap: PathRule[]
+  }
+  emulatedSab: { hasKey: boolean }
+  front: { host: string; port: string; sabPort: string }
   setupDone: boolean
 }
 
@@ -114,6 +124,7 @@ export interface Profile {
   id: string
   name: string
   category: string
+  sabCategory: string
   paths: { outputDir: string; reportedOutputDir: string }
   files: { extensions: string[] }
   languages: { keep: string[]; keepAllIfNoMatch: boolean }
@@ -151,6 +162,9 @@ export interface ProfilesView {
   connected: boolean
   categories: string[]
   categoriesError?: string
+  sabConnected: boolean
+  sabCategories: string[]
+  sabCategoriesError?: string
 }
 
 export interface DirInfo {
@@ -163,6 +177,7 @@ export interface DirInfo {
 }
 
 export interface SampleCheck {
+  source: string
   name: string
   clientPath: string
   appPath: string
@@ -184,7 +199,7 @@ export interface ProfileCheck {
 }
 
 export interface PathsReport {
-  mappings: { client: string; app: string; info: DirInfo }[]
+  mappings: { source: string; client: string; app: string; info: DirInfo }[]
   work: DirInfo
   profiles: ProfileCheck[]
 }

@@ -27,7 +27,7 @@ export default function Jobs() {
     return error ? <ErrorAlert text={error} /> : <Spinner />
   }
   if (!data.configured) {
-    return <Setup title="No download client connected yet" text="Connect your real qBittorrent first." to="/clients" link="Go to Download clients" />
+    return <Setup title="No download client connected yet" text="Connect your real qBittorrent or SABnzbd first." to="/clients" link="Go to Download clients" />
   }
   if (data.profiles === 0) {
     return <Setup title="No profiles yet" text="Add a profile to choose which category to watch and transcode." to="/profiles" link="Go to Profiles" />
@@ -38,15 +38,16 @@ export default function Jobs() {
       <div>
         <h1 className="text-xl font-semibold">Jobs</h1>
         <p className="text-sm text-muted">
-          Watching the categories of your {data.profiles} profile{data.profiles === 1 ? '' : 's'}. Anything else in qBittorrent is ignored.
+          Watching the categories of your {data.profiles} profile{data.profiles === 1 ? '' : 's'}. Anything else in your download clients is ignored.
         </p>
       </div>
       {data.error && <ErrorAlert text={`Could not read qBittorrent: ${data.error}`} />}
       <Table>
         <Table.ScrollContainer>
-          <Table.Content aria-label="Jobs" className="min-w-[720px]">
+          <Table.Content aria-label="Jobs" className="min-w-[800px]">
             <Table.Header>
               <Table.Column isRowHeader>Name</Table.Column>
+              <Table.Column>Client</Table.Column>
               <Table.Column>Profile</Table.Column>
               <Table.Column>State</Table.Column>
               <Table.Column>Progress</Table.Column>
@@ -54,8 +55,9 @@ export default function Jobs() {
             </Table.Header>
             <Table.Body renderEmptyState={() => <span className="text-muted">No jobs right now.</span>}>
               {data.jobs.map((t) => (
-                <Table.Row key={t.hash} id={t.hash}>
+                <Table.Row key={t.client + t.hash} id={t.client + t.hash}>
                   <Table.Cell className="break-all">{t.name}</Table.Cell>
+                  <Table.Cell>{t.client === 'sab' ? 'SABnzbd' : 'qBittorrent'}</Table.Cell>
                   <Table.Cell>{t.profile}</Table.Cell>
                   <Table.Cell>{t.state}</Table.Cell>
                   <Table.Cell>

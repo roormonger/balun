@@ -37,8 +37,8 @@ export default function Profiles() {
         <div>
           <h1 className="text-xl font-semibold">Profiles</h1>
           <p className="text-sm text-muted">
-            A profile is a set of transcode settings tied to one download category. A job is processed with the profile of the category it
-            was downloaded with. Nothing uses the settings until the transcode pipeline is built.
+            A profile is a set of transcode settings tied to a download category (a torrent one, a usenet one, or both). A job is
+            processed with the profile of the category it was downloaded with. Nothing uses the settings until the transcode pipeline is built.
           </p>
         </div>
         <Button onPress={() => openModal(null)}>Add profile</Button>
@@ -50,10 +50,10 @@ export default function Profiles() {
             <Card.Title>No profiles yet</Card.Title>
             <Card.Description>
               Add a profile to choose which category gets transcoded and how.
-              {!data.connected && (
+              {!data.connected && !data.sabConnected && (
                 <>
                   {' '}
-                  Connect qBittorrent first under{' '}
+                  Connect a download client first under{' '}
                   <Link className="text-accent underline" to="/clients">
                     Download clients
                   </Link>
@@ -66,16 +66,19 @@ export default function Profiles() {
       )}
 
       {data.profiles.map((p) => {
-        const missing = data.connected && !data.categories.includes(p.category)
+        const missing =
+          (p.category !== '' && data.connected && !data.categories.includes(p.category)) ||
+          (p.sabCategory !== '' && data.sabConnected && !data.sabCategories.includes(p.sabCategory))
         return (
           <Card key={p.id}>
             <Card.Header>
               <div className="flex flex-wrap items-center gap-2">
                 <Card.Title>{p.name}</Card.Title>
-                <Chip size="sm">category: {p.category}</Chip>
+                {p.category && <Chip size="sm">torrent: {p.category}</Chip>}
+                {p.sabCategory && <Chip size="sm">usenet: {p.sabCategory}</Chip>}
                 {missing && (
                   <Chip size="sm" color="danger">
-                    category missing in qBittorrent
+                    category missing in a download client
                   </Chip>
                 )}
               </div>

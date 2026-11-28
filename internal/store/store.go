@@ -149,9 +149,12 @@ func (s *Store) AddRequest(r RequestLog) error {
 }
 
 // ListRequests returns the most recent requests, newest first.
-func (s *Store) ListRequests(limit int) ([]RequestLog, error) {
+func (s *Store) ListRequests(limit int) ([]RequestLog, error) { return s.ListRequestsFor("", limit) }
+
+// ListRequestsFor lists the newest requests of one source (every source when it is empty).
+func (s *Store) ListRequestsFor(source string, limit int) ([]RequestLog, error) {
 	rows, err := s.db.Query(`SELECT id, ts, source, method, path, query, status, ms, note, detail
-		FROM requests ORDER BY id DESC LIMIT ?`, limit)
+		FROM requests WHERE (?1 = '' OR source = ?1) ORDER BY id DESC LIMIT ?2`, source, limit)
 	if err != nil {
 		return nil, err
 	}

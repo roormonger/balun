@@ -6,7 +6,8 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"   # web GUI
-      - "8081:8081"   # emulated qBittorrent (point HolyArrs here)
+      - "8081:8081"   # emulated qBittorrent (point HolyArrs torrent downloaders here)
+      - "8082:8082"   # emulated SABnzbd (point HolyArrs usenet downloaders here)
     volumes:
       - holy-transcode-data:/data
       - /path/to/downloads:/downloads:ro

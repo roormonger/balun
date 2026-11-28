@@ -13,6 +13,7 @@ go run ./cmd/holytranscode
 
 - GUI: http://localhost:8080 (set the real qBittorrent, pick the category, set the credentials HolyArrs will use)
 - Emulated qBittorrent for HolyArrs: port 8081
+- Emulated SABnzbd for HolyArrs: port 8082
 - Data (SQLite): `./data` (override with `DATA_DIR`; ports with `WEB_LISTEN`, `QBIT_LISTEN`)
 
 The Go binary embeds whatever is in `internal/web/dist`, so rebuild the frontend (`npm run build`) before `go build` / `go run` to pick up UI changes.
@@ -73,7 +74,7 @@ Mounts (all folders are set in the GUI; see `holy-transcode-idea.md` section 15)
 | `/work` | read-write, optional | scratch space, e.g. on a separate fast drive |
 
 ```powershell
-docker run -p 8080:8080 -p 8081:8081 `
+docker run -p 8080:8080 -p 8081:8081 -p 8082:8082 `
   -v holytranscode-data:/data `
   -v /path/to/downloads:/downloads:ro `
   -v /path/to/transcoded:/transcoded `

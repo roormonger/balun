@@ -15,7 +15,8 @@ param(
     [switch]$SkipWeb,
     [switch]$Stop,
     [int]$WebPort = 8090,
-    [int]$QbitPort = 8081
+    [int]$QbitPort = 8081,
+    [int]$SabPort = 8082
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,16 +59,17 @@ go build -o $exe ./cmd/holytranscode
 if ($LASTEXITCODE) { throw 'go build failed' }
 
 # Make sure nothing else is holding our ports (e.g. a different app on 8080).
-foreach ($port in $WebPort, $QbitPort) {
+foreach ($port in $WebPort, $QbitPort, $SabPort) {
     $owner = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($owner) {
         $name = (Get-Process -Id $owner.OwningProcess -ErrorAction SilentlyContinue).ProcessName
-        throw "Port $port is already in use by '$name' (pid $($owner.OwningProcess)). Free it or pass -WebPort / -QbitPort."
+        throw "Port $port is already in use by '$name' (pid $($owner.OwningProcess)). Free it or pass -WebPort / -QbitPort / -SabPort."
     }
 }
 
 $env:WEB_LISTEN = ":$WebPort"
 $env:QBIT_LISTEN = ":$QbitPort"
+$env:SAB_LISTEN = ":$SabPort"
 if (-not $env:DATA_DIR) { $env:DATA_DIR = Join-Path $root 'data' }
 
 Write-Host 'Starting...'
@@ -91,6 +93,7 @@ if ($ok) {
     Write-Host "Running (pid $($p.Id))" -ForegroundColor Green
     Write-Host "  GUI:                  $url"
     Write-Host "  Emulated qBittorrent: port $QbitPort"
+    Write-Host "  Emulated SABnzbd:     port $SabPort"
     Write-Host "  Log:                  $log"
 } else {
     Write-Host 'The app did not start. Last log lines:' -ForegroundColor Red

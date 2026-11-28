@@ -65,9 +65,11 @@ type Verify struct {
 type Profile struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Category is the real client's category this profile applies to. It is chosen from
-	// the client's own list in the GUI, never typed. No two profiles share one.
-	Category string `json:"category"`
+	// Category is the real qBittorrent category this profile applies to, and SabCategory
+	// the real SABnzbd one. Each is chosen from the client's own list in the GUI, never
+	// typed, and may be empty, but not both. No two profiles share a category.
+	Category    string `json:"category"`
+	SabCategory string `json:"sabCategory"`
 
 	Paths struct {
 		// OutputDir holds this profile's finished transcodes (mounted into HolyArrs as well).
@@ -165,6 +167,7 @@ func trimSep(p string) string { return strings.TrimRight(p, `/\`) }
 func (p *Profile) Validate() error {
 	p.Name = strings.TrimSpace(p.Name)
 	p.Category = strings.TrimSpace(p.Category)
+	p.SabCategory = strings.TrimSpace(p.SabCategory)
 	p.Paths.OutputDir = strings.TrimSpace(p.Paths.OutputDir)
 	p.Paths.ReportedOutputDir = strings.TrimSpace(p.Paths.ReportedOutputDir)
 	p.Files.Extensions = cleanList(p.Files.Extensions, ".")
@@ -176,9 +179,9 @@ func (p *Profile) Validate() error {
 		return errors.New("give the profile a name")
 	case len([]rune(p.Name)) > 60:
 		return errors.New("the profile name is too long (60 characters at most)")
-	case p.Category == "":
-		return errors.New("choose the download category this profile applies to")
-	case strings.ContainsAny(p.Category, "\r\n"):
+	case p.Category == "" && p.SabCategory == "":
+		return errors.New("choose the download category this profile applies to (torrent, usenet, or both)")
+	case strings.ContainsAny(p.Category+p.SabCategory, "\r\n"):
 		return errors.New("that is not a valid category name")
 	case p.Paths.OutputDir == "":
 		return errors.New("the output folder is required")
@@ -286,7 +289,19 @@ func (s *Service) ProfileForCategory(category string) (Profile, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, p := range s.profiles {
-		if p.Category == category {
+		if category != "" && p.Category == category {
+			return cloneProfile(p), true
+		}
+	}
+	return Profile{}, false
+}
+
+// ProfileForSabCategory returns the profile a SABnzbd download in this category belongs to.
+func (s *Service) ProfileForSabCategory(category string) (Profile, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.profiles {
+		if category != "" && p.SabCategory == category {
 			return cloneProfile(p), true
 		}
 	}
@@ -321,8 +336,11 @@ func (s *Service) SaveProfile(p Profile) (Profile, error) {
 		if strings.EqualFold(o.Name, p.Name) {
 			return Profile{}, fmt.Errorf("another profile is already called “%s”", o.Name)
 		}
-		if o.Category == p.Category {
+		if p.Category != "" && o.Category == p.Category {
 			return Profile{}, fmt.Errorf("the category “%s” is already used by the profile “%s”", p.Category, o.Name)
+		}
+		if p.SabCategory != "" && o.SabCategory == p.SabCategory {
+			return Profile{}, fmt.Errorf("the usenet category “%s” is already used by the profile “%s”", p.SabCategory, o.Name)
 		}
 	}
 

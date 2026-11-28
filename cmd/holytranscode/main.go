@@ -1,4 +1,4 @@
-// Command holytranscode runs the GUI and the emulated qBittorrent front door.
+// Command holytranscode runs the GUI and the emulated qBittorrent and SABnzbd front doors.
 package main
 
 import (
@@ -13,8 +13,10 @@ import (
 	"time"
 
 	backend "holytranscode/internal/backend/qbit"
+	sabbackend "holytranscode/internal/backend/sab"
 	"holytranscode/internal/config"
 	front "holytranscode/internal/front/qbit"
+	sabfront "holytranscode/internal/front/sab"
 	"holytranscode/internal/store"
 	"holytranscode/internal/web"
 )
@@ -30,6 +32,7 @@ func main() {
 	dataDir := env("DATA_DIR", "./data")
 	webAddr := env("WEB_LISTEN", ":8080")
 	qbitAddr := env("QBIT_LISTEN", ":8081")
+	sabAddr := env("SAB_LISTEN", ":8082")
 
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		log.Fatalf("data dir: %v", err)
@@ -45,8 +48,9 @@ func main() {
 		log.Fatalf("settings: %v", err)
 	}
 	prov := backend.NewProvider(cfg)
+	sabProv := sabbackend.NewProvider(cfg)
 
-	gui, err := web.New(cfg, st, prov, qbitAddr)
+	gui, err := web.New(cfg, st, prov, sabProv, qbitAddr, sabAddr)
 	if err != nil {
 		log.Fatalf("gui: %v", err)
 	}
@@ -54,6 +58,7 @@ func main() {
 	servers := []*http.Server{
 		{Addr: webAddr, Handler: gui.Handler(), ReadHeaderTimeout: 10 * time.Second},
 		{Addr: qbitAddr, Handler: front.New(cfg, prov, st), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: sabAddr, Handler: sabfront.New(cfg, sabProv, st), ReadHeaderTimeout: 10 * time.Second},
 	}
 	errc := make(chan error, len(servers))
 	for _, s := range servers {

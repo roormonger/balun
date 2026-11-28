@@ -243,3 +243,12 @@ Read from https://docs.holyarrs.com (Downloaders, Folders, Movie downloads, Hist
 - The output folder must be a place HolyArrs may import from: a downloader path pair, or Settings > Library folders > Extra import folders.
 - Stall timers: 6 h without progress is stalled, 24 h without progress tries the next Release; paused time and unpacking at 100% do not count.
 - HolyArrs has a documented API (`/api/v1`, `X-Api-Key`, scopes). Useful routes: `GET /api/v1/imports`, `GET /api/v1/events`, `GET /api/v1/downloads`, `POST /api/v1/downloads/{id}/remove`. A cleanup job can use `imports`/`events` to see that an item was imported before deleting our output. Not needed to start with.
+
+## 18. Both front doors
+
+Decision: emulate both clients, each in front of its real counterpart, sharing the profiles and (later) the job engine.
+
+- qBittorrent door (port 8081) for torrent grabs, SABnzbd door (port 8082) for usenet grabs. HolyArrs matches Release kind to downloader kind, so each door only ever sees its own kind.
+- Both are passthroughs for now. Whatever is outside a profile's category is forwarded untouched, including the real version, preferences and categories; the real client's credentials or session never reach HolyArrs.
+- A profile has an optional torrent category and an optional usenet category (at least one). The usenet category must already exist in SABnzbd, like HolyArrs itself requires.
+- Usenet is the cleaner fit for transcoding: HolyArrs moves usenet files and clears the job, and unpacking at 100% does not count as a stall, so the transcode can show as a long "Extracting".

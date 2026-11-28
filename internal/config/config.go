@@ -21,16 +21,31 @@ type Qbit struct {
 	PathMap []pathmap.Rule `json:"pathMap"`
 }
 
+// Sab is the connection to the REAL SABnzbd.
+type Sab struct {
+	URL    string `json:"url"`
+	APIKey string `json:"apiKey"`
+	// PathMap translates folders as SABnzbd reports them into folders as this app sees them.
+	PathMap []pathmap.Rule `json:"pathMap"`
+}
+
+// EmulatedSab is the API key HolyArrs is given for the emulated SABnzbd.
+type EmulatedSab struct {
+	APIKey string `json:"apiKey"`
+}
+
 // EmulatedQbit are the credentials HolyArrs is given for the emulated client.
 type EmulatedQbit struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 }
 
-// Settings is everything configurable in phase 1.
+// Settings is everything configurable about the download clients.
 type Settings struct {
-	Qbit     Qbit         `json:"qbit"`
-	Emulated EmulatedQbit `json:"emulated_qbit"`
+	Qbit        Qbit         `json:"qbit"`
+	Emulated    EmulatedQbit `json:"emulated_qbit"`
+	Sab         Sab          `json:"sab"`
+	EmulatedSab EmulatedSab  `json:"emulated_sab"`
 }
 
 // Service gives concurrent-safe access to the settings.
@@ -91,4 +106,7 @@ func normalize(s *Settings) {
 	s.Qbit.URL = strings.TrimRight(strings.TrimSpace(s.Qbit.URL), "/")
 	s.Qbit.Username = strings.TrimSpace(s.Qbit.Username)
 	s.Emulated.Username = strings.TrimSpace(s.Emulated.Username)
+	s.Sab.URL = strings.TrimRight(strings.TrimSpace(s.Sab.URL), "/")
+	s.Sab.APIKey = strings.TrimSpace(s.Sab.APIKey)
+	s.EmulatedSab.APIKey = strings.TrimSpace(s.EmulatedSab.APIKey)
 }
