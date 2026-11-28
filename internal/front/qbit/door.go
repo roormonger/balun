@@ -70,7 +70,7 @@ func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		d.dropSession(r)
 		w.WriteHeader(http.StatusOK)
 		note = "emulated"
-	case !d.validSession(r):
+	case !d.validSession(r) && !d.validBearer(r):
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		note = "no session"
 	default:
@@ -117,6 +117,18 @@ func (d *Door) handleLogin(w http.ResponseWriter, r *http.Request, body []byte) 
 	http.SetCookie(w, &http.Cookie{Name: "SID", Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	_, _ = w.Write([]byte("Ok."))
 	return "login ok", detail
+}
+
+// validBearer accepts "Authorization: Bearer <key>" with the emulated API key, the way
+// qBittorrent 5.2 and newer let clients sign in without a login.
+func (d *Door) validBearer(r *http.Request) bool {
+	want := d.cfg.Get().Emulated.APIKey
+	if want == "" {
+		return false
+	}
+	h := r.Header.Get("Authorization")
+	given, ok := strings.CutPrefix(h, "Bearer ")
+	return ok && subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1
 }
 
 func (d *Door) newSession() string {

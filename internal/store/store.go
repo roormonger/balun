@@ -64,6 +64,11 @@ var migrations = []string{
 		message TEXT NOT NULL
 	);
 	CREATE INDEX job_events_key ON job_events(job_key, id);`,
+	`CREATE TABLE sessions (
+		token_hash TEXT PRIMARY KEY,
+		created    INTEGER NOT NULL,
+		expires    INTEGER NOT NULL
+	);`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

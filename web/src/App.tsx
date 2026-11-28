@@ -1,9 +1,13 @@
-import { Navigate, NavLink, Route, Routes } from 'react-router'
-import Settings from './pages/Settings'
-import Jobs from './pages/Jobs'
-import Profiles from './pages/Profiles'
+import { Button, Spinner } from '@heroui/react'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, Navigate, NavLink, Route, Routes } from 'react-router'
+import { api, AUTH_REQUIRED_EVENT, type AuthStatus } from './api'
 import Health from './pages/Health'
+import Jobs from './pages/Jobs'
+import Login from './pages/Login'
+import Profiles from './pages/Profiles'
 import RequestLog from './pages/RequestLog'
+import Settings from './pages/Settings'
 
 const links = [
   { to: '/', label: 'Jobs', end: true },
@@ -13,7 +17,42 @@ const links = [
   { to: '/settings', label: 'Settings' },
 ]
 
+// Asks the server whether a sign-in is needed, and notices when a session ends.
+function useAuth() {
+  const [status, setStatus] = useState<AuthStatus | null>(null)
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await api<AuthStatus>('GET', '/auth/status'))
+    } catch {
+      // the server is not answering: keep what we know
+    }
+  }, [])
+  useEffect(() => {
+    void refresh()
+    const onEnded = () => void refresh()
+    window.addEventListener(AUTH_REQUIRED_EVENT, onEnded)
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onEnded)
+  }, [refresh])
+  return { status, setStatus, refresh }
+}
+
 export default function App() {
+  const { status, setStatus, refresh } = useAuth()
+
+  if (!status) {
+    return (
+      <div className="p-6">
+        <Spinner />
+      </div>
+    )
+  }
+  if (status.required && !status.authenticated) return <Login onSignedIn={setStatus} />
+
+  async function logout() {
+    await api('POST', '/auth/logout').catch(() => undefined)
+    await refresh()
+  }
+
   return (
     <div className="min-h-screen">
       <header className="border-b border-separator bg-surface">
@@ -34,13 +73,27 @@ export default function App() {
               </NavLink>
             ))}
           </nav>
+          {status.required && (
+            <Button className="ml-auto" size="sm" variant="ghost" onPress={logout}>
+              Sign out
+            </Button>
+          )}
         </div>
       </header>
+      {!status.required && (
+        <div className="border-b border-warning bg-warning/10 px-6 py-2 text-sm">
+          The GUI has no password: anyone who can reach this port can change settings and replace files.{' '}
+          <Link className="text-accent underline" to="/settings">
+            Set a password in Settings
+          </Link>
+          .
+        </div>
+      )}
       <main className="px-6 py-6">
         <Routes>
           <Route path="/" element={<Jobs />} />
           <Route path="/profiles" element={<Profiles />} />
-          <Route path="/settings" element={<Settings />} />
+          <Route path="/settings" element={<Settings onAuthChange={refresh} />} />
           <Route path="/clients" element={<Navigate to="/settings" replace />} />
           <Route path="/log" element={<RequestLog />} />
           <Route path="/health" element={<Health />} />

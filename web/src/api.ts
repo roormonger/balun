@@ -34,8 +34,10 @@ export interface ClientsView {
     version: string
     connError: string
     pathMap: PathRule[]
+    method: 'password' | 'key'
+    hasApiKey: boolean
   }
-  emulated: { username: string; hasPassword: boolean }
+  emulated: { username: string; hasPassword: boolean; hasApiKey: boolean }
   sab: {
     url: string
     hasKey: boolean
@@ -85,6 +87,16 @@ export interface HealthItem {
 
 export class ApiError extends Error {}
 
+// Fired when the server says a sign-in is needed (the session ended), so the app can show the sign-in form.
+export const AUTH_REQUIRED_EVENT = 'ht-auth-required'
+
+export interface AuthStatus {
+  required: boolean
+  authenticated: boolean
+  source: 'env' | 'db' | 'none'
+  canChange: boolean
+}
+
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch('/api' + path, {
     method,
@@ -97,6 +109,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   } catch {
     // non-JSON body
   }
+  if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT))
   if (!res.ok) {
     const msg = (data as { error?: string } | null)?.error
     throw new ApiError(msg ?? `Request failed (HTTP ${res.status})`)

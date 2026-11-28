@@ -30,10 +30,26 @@ type Client struct {
 	baseStr string
 	user    string
 	pass    string
-	hc      *http.Client
+	// apiKey, when set, replaces the username and password: every request carries
+	// "Authorization: Bearer <apiKey>" (qBittorrent 5.2 and newer) and there is no login.
+	apiKey string
+	hc     *http.Client
 
 	mu     sync.Mutex
 	authed bool
+}
+
+// NewWithKey builds a client that signs in with an API key instead of a login.
+func NewWithKey(rawURL, apiKey string) (*Client, error) {
+	c, err := New(rawURL, "", "")
+	if err != nil {
+		return nil, err
+	}
+	c.apiKey = strings.TrimSpace(apiKey)
+	if c.apiKey == "" {
+		return nil, errors.New("qBittorrent's API key is empty")
+	}
+	return c, nil
 }
 
 // New builds a client for the given qBittorrent URL and credentials.
@@ -110,6 +126,8 @@ var skipHeaders = map[string]bool{
 	"Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true, "Proxy-Authorization": true,
 	"Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true,
 	"Cookie": true, "Origin": true, "Referer": true, "Host": true,
+	// the manager's own credentials for this app must never reach the real client
+	"Authorization":   true,
 	"Accept-Encoding": true, "Content-Length": true,
 }
 
@@ -117,6 +135,9 @@ var skipHeaders = map[string]bool{
 // after a fresh login if the session has expired (403). pathAndQuery looks like
 // "/api/v2/torrents/info?filter=all". The caller must close the response body.
 func (c *Client) Do(ctx context.Context, method, pathAndQuery string, hdr http.Header, body []byte) (*http.Response, error) {
+	if c.apiKey != "" {
+		return c.doWithKey(ctx, method, pathAndQuery, hdr, body)
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := c.ensureLogin(ctx, attempt > 0); err != nil {
 			return nil, err
@@ -146,6 +167,24 @@ func (c *Client) Do(ctx context.Context, method, pathAndQuery string, hdr http.H
 	return nil, errors.New("qBittorrent session could not be re-established")
 }
 
+// doWithKey is Do for API key mode: one attempt, with the key in the Authorization header.
+func (c *Client) doWithKey(ctx context.Context, method, pathAndQuery string, hdr http.Header, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseStr+pathAndQuery, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	for k, vv := range hdr {
+		if skipHeaders[http.CanonicalHeaderKey(k)] {
+			continue
+		}
+		for _, v := range vv {
+			req.Header.Add(k, v)
+		}
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	return c.hc.Do(req)
+}
+
 // SkipHeader reports whether a header must not be copied across the proxy.
 func SkipHeader(name string) bool { return skipHeaders[http.CanonicalHeaderKey(name)] }
 
@@ -158,6 +197,9 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return nil, err
+	}
+	if c.apiKey != "" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		return nil, fmt.Errorf("qBittorrent refused the API key (HTTP %d). Is it qBittorrent 5.2 or newer, and is the key right?", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("qBittorrent %s returned HTTP %d", path, resp.StatusCode)
@@ -261,13 +303,19 @@ func (p *Provider) Client() (*Client, error) {
 	if strings.TrimSpace(q.URL) == "" {
 		return nil, ErrNotConfigured
 	}
-	key := q.URL + "\x00" + q.Username + "\x00" + q.Password
+	key := q.URL + "\x00" + q.Username + "\x00" + q.Password + "\x00" + q.APIKey
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.cl != nil && p.key == key {
 		return p.cl, nil
 	}
-	cl, err := New(q.URL, q.Username, q.Password)
+	var cl *Client
+	var err error
+	if q.APIKey != "" {
+		cl, err = NewWithKey(q.URL, q.APIKey)
+	} else {
+		cl, err = New(q.URL, q.Username, q.Password)
+	}
 	if err != nil {
 		return nil, err
 	}

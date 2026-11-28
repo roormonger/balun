@@ -15,7 +15,9 @@ type FakeQbit struct {
 	mu         sync.Mutex
 	sid        string
 	logins     int
-	Login204   bool // answer a successful login with 204 No Content (set before use)
+	Login204   bool     // answer a successful login with 204 No Content (set before use)
+	SeenAuth   []string // the Authorization header of every authenticated call
+	APIKey     string   // when set, "Authorization: Bearer <APIKey>" is accepted instead of a session
 	Categories map[string]struct{}
 	Added      []string // category of each /torrents/add
 	LastAdd    string   // the "urls" field of the last add
@@ -46,7 +48,13 @@ func NewFakeQbit() *FakeQbit {
 		return func(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 			want := f.sid
+			key := f.APIKey
+			f.SeenAuth = append(f.SeenAuth, r.Header.Get("Authorization"))
 			f.mu.Unlock()
+			if key != "" && r.Header.Get("Authorization") == "Bearer "+key {
+				h(w, r)
+				return
+			}
 			if c, err := r.Cookie("SID"); err != nil || c.Value != want {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
@@ -133,4 +141,12 @@ func (f *FakeQbit) HasCategory(name string) bool {
 	defer f.mu.Unlock()
 	_, ok := f.Categories[name]
 	return ok
+}
+
+// Authorizations returns the Authorization header of every call that reached an
+// authenticated endpoint.
+func (f *FakeQbit) Authorizations() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.SeenAuth...)
 }

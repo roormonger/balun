@@ -4,6 +4,12 @@ services:
     image: ghcr.io/roormonger/holy-transcode:latest
     container_name: holy-transcode
     restart: unless-stopped
+    environment:
+      # Optional. Password for the web GUI (wins over one set in Settings; see the README):
+      # - GUI_PASSWORD=change-me
+      # Optional. Key that encrypts the saved passwords and API keys, kept outside /data
+      # (any long random string; without it a key file is created in /data):
+      # - SECRET_KEY=a-long-random-string
     runtime: nvidia
     ports:
       - "8080:8080"   # web GUI

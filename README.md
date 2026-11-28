@@ -126,3 +126,13 @@ The GUI's own port also serves both emulated clients, so HolyArrs can be pointed
 | SABnzbd downloader | `http://host:8080/sab` or `http://host:8080/sabnzbd` |
 
 The dedicated ports (8081 for qBittorrent, 8082 for SABnzbd) keep working too, and are the fallback if HolyArrs turns out not to accept an address with a path. Set `QBIT_LISTEN=off` or `SAB_LISTEN=off` to stop listening on one of them (then you can also drop it from the compose file). The Settings page shows the exact addresses.
+
+## Security
+
+**GUI password.** Set one under Settings > Security (or set the `GUI_PASSWORD` environment variable, which then wins and cannot be changed from the GUI). Until one is set the GUI is open and shows a warning. Only the GUI's API is protected: the page itself is public (it has to show the sign-in form), and the emulated qBittorrent and SABnzbd keep their own credentials, so HolyArrs is not affected. A stored password is a salted PBKDF2-SHA256 hash. A sign-in lasts two weeks of activity and survives a restart; changing the password signs every other browser out. Five wrong passwords lock that client out for a minute. **Forgot it?** Set `GUI_PASSWORD` to something you know and restart, sign in, then set a new one under Settings and remove the variable.
+
+**Encrypted credentials.** The qBittorrent password and API key, the SABnzbd and HolyArrs keys, and the credentials HolyArrs uses to reach this app are stored encrypted (AES-256-GCM) in the database. The key comes from the `SECRET_KEY` environment variable if it is set (any long random string), otherwise from a random key file, `secret.key`, created in the data folder. The file keeps the credentials out of sight in a copy of the database on its own (a backup, a file sent for support) but not from someone who gets the whole data folder; set `SECRET_KEY` in the compose file to keep the key outside it. If the key changes, the credentials that cannot be decrypted are left empty and Health says so (put the old key back to recover them). Credentials saved before encryption existed are encrypted the first time the app starts.
+
+**qBittorrent API key.** On qBittorrent 5.2 or newer you can sign in to the real qBittorrent with an API key instead of a username and password (Settings > qBittorrent > Sign in with). HolyArrs can also use an API key for the emulated qBittorrent, as an alternative to the username and password.
+
+A saved password or key is never sent to a different address than the one it was saved for: when you change an address, type the credential again.

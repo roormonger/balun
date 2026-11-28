@@ -47,6 +47,8 @@ Listeners (all configurable):
 
 ## 3. Configuration
 
+> **Update (security).** Settings are stored in SQLite as before, but every credential field is encrypted (AES-256-GCM, key from `SECRET_KEY` or a key file in the data folder), the GUI can be protected by a password (stored as a PBKDF2 hash or taken from `GUI_PASSWORD`), and the real qBittorrent can be reached with an API key as well as a login. See holy-transcode-idea.md section 25 and the README's Security section.
+
 > **Update (profiles).** The single global policy was replaced by *profiles*. A profile is a name, one download category and a full set of transcode settings (files, languages, video, stereo track, verify, output folder, reported output folder). A download is processed with the profile whose category it has; categories without a profile are left alone, and no two profiles share a category. The working folder, queue limits, failure policy and progress split are shared by all profiles (one GPU, one scratch folder). The GUI's Profiles page lists, adds, edits (in a dialog) and deletes profiles and holds the shared settings; the category is chosen from the real client's list inside the profile. Settings saved before profiles existed are migrated to a profile called "Default". Where this section shows `categories`, read it as "the categories of the profiles".
 
 Stored in SQLite (`settings` table, one JSON blob per section) and edited in the GUI. A bootstrap file or env vars only set listen ports and the data directory.

@@ -6,14 +6,17 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"time"
 
+	"holytranscode/internal/auth"
 	backend "holytranscode/internal/backend/qbit"
 	sabbackend "holytranscode/internal/backend/sab"
 	"holytranscode/internal/config"
@@ -40,6 +43,7 @@ type Server struct {
 	static    fs.FS
 	tools     *ffmpeg.Tools
 	manual    *manual.Manager
+	auth      *auth.Service
 }
 
 // New builds the GUI server. frontAddr and sabAddr are the listen addresses of the
@@ -51,6 +55,9 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 	}
 	s := &Server{cfg: cfg, st: st, prov: prov, sabProv: sabProv, static: sub, tools: ffmpeg.FromEnv()}
 	s.manual = manual.New(cfg, st, s.tools)
+	if s.auth, err = auth.New(st, os.Getenv("GUI_PASSWORD")); err != nil {
+		return nil, err
+	}
 	if _, port, err := net.SplitHostPort(frontAddr); err == nil {
 		s.frontPort = port
 	}
@@ -63,6 +70,11 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 // Handler returns the GUI's http.Handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
+	mux.HandleFunc("PUT /api/auth/password", s.authSetPassword)
+	mux.HandleFunc("POST /api/auth/password/remove", s.authRemovePassword)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/clients", s.clients)
 	mux.HandleFunc("PUT /api/clients/qbit", s.saveQbit)
@@ -101,7 +113,7 @@ func (s *Server) Handler() http.Handler {
 		writeErr(w, http.StatusNotFound, "no such API endpoint")
 	})
 	mux.HandleFunc("/", s.spa)
-	return sameOrigin(mux)
+	return s.auth.Middleware(sameOrigin(mux))
 }
 
 // sameOrigin rejects cross-site writes (a basic CSRF guard for a LAN GUI).
@@ -250,8 +262,10 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 type clientsView struct {
 	Qbit struct {
 		URL         string         `json:"url"`
+		Method      string         `json:"method"` // password | key
 		Username    string         `json:"username"`
 		HasPassword bool           `json:"hasPassword"`
+		HasAPIKey   bool           `json:"hasApiKey"`
 		Connected   bool           `json:"connected"`
 		Version     string         `json:"version"`
 		ConnError   string         `json:"connError"`
@@ -260,6 +274,7 @@ type clientsView struct {
 	Emulated struct {
 		Username    string `json:"username"`
 		HasPassword bool   `json:"hasPassword"`
+		HasAPIKey   bool   `json:"hasApiKey"`
 	} `json:"emulated"`
 	Sab struct {
 		URL       string         `json:"url"`
@@ -285,10 +300,14 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 	cfg := s.cfg.Get()
 	var v clientsView
 	v.Qbit.URL, v.Qbit.Username = cfg.Qbit.URL, cfg.Qbit.Username
-	v.Qbit.HasPassword = cfg.Qbit.Password != ""
+	v.Qbit.HasPassword, v.Qbit.HasAPIKey = cfg.Qbit.Password != "", cfg.Qbit.APIKey != ""
+	v.Qbit.Method = "password"
+	if v.Qbit.HasAPIKey {
+		v.Qbit.Method = "key"
+	}
 	v.Qbit.PathMap = append([]pathmap.Rule{}, cfg.Qbit.PathMap...)
 	v.Emulated.Username = cfg.Emulated.Username
-	v.Emulated.HasPassword = cfg.Emulated.Password != ""
+	v.Emulated.HasPassword, v.Emulated.HasAPIKey = cfg.Emulated.Password != "", cfg.Emulated.APIKey != ""
 	v.Sab.URL, v.Sab.HasKey = cfg.Sab.URL, cfg.Sab.APIKey != ""
 	v.Sab.PathMap = append([]pathmap.Rule{}, cfg.Sab.PathMap...)
 	v.EmulatedSab.HasKey = cfg.EmulatedSab.APIKey != ""
@@ -316,7 +335,7 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 			v.Sab.Connected, v.Sab.Version = true, ver
 		}
 	}
-	qbitReady := v.Qbit.Connected && cfg.Emulated.Username != "" && cfg.Emulated.Password != ""
+	qbitReady := v.Qbit.Connected && emulatedQbitSet(cfg.Emulated)
 	sabReady := v.Sab.Connected && cfg.EmulatedSab.APIKey != ""
 	v.SetupDone = (qbitReady || sabReady) && len(s.cfg.Profiles()) > 0
 	return v
@@ -328,17 +347,56 @@ func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
 
 type qbitForm struct {
 	URL      string `json:"url"`
+	Method   string `json:"method"` // password (default) | key
 	Username string `json:"username"`
 	Password string `json:"password"`
+	APIKey   string `json:"apiKey"`
 }
 
-// resolve fills a blank password from the saved settings ("keep the saved one").
-func (f *qbitForm) resolve(saved config.Qbit) {
+// hostOf returns the lower-case host:port of an address, to tell when it changed.
+func hostOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Host)
+}
+
+// resolve fills a blank credential from the saved settings ("keep the saved one"), but only
+// for the same host: a saved credential is never sent to a new address.
+func (f *qbitForm) resolve(saved config.Qbit) error {
 	f.URL = strings.TrimSpace(f.URL)
 	f.Username = strings.TrimSpace(f.Username)
-	if f.Password == "" {
+	f.APIKey = strings.TrimSpace(f.APIKey)
+	if f.Method == "key" {
+		f.Username, f.Password = "", ""
+		if f.APIKey == "" {
+			switch {
+			case saved.APIKey == "":
+				return errors.New("enter qBittorrent's API key (Options > Web UI in qBittorrent 5.2 or newer)")
+			case hostOf(f.URL) != hostOf(saved.URL):
+				return errors.New("type the API key again when you change the address to another host")
+			}
+			f.APIKey = saved.APIKey
+		}
+		return nil
+	}
+	f.Method, f.APIKey = "password", ""
+	if f.Password == "" && saved.Password != "" {
+		if hostOf(f.URL) != hostOf(saved.URL) {
+			return errors.New("type the password again when you change the address to another host")
+		}
 		f.Password = saved.Password
 	}
+	return nil
+}
+
+// client builds the real-client adapter for the form's credentials.
+func (f *qbitForm) client() (*backend.Client, error) {
+	if f.Method == "key" {
+		return backend.NewWithKey(f.URL, f.APIKey)
+	}
+	return backend.New(f.URL, f.Username, f.Password)
 }
 
 func (s *Server) testQbit(w http.ResponseWriter, r *http.Request) {
@@ -346,8 +404,11 @@ func (s *Server) testQbit(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &f) {
 		return
 	}
-	f.resolve(s.cfg.Get().Qbit)
-	cl, err := backend.New(f.URL, f.Username, f.Password)
+	if err := f.resolve(s.cfg.Get().Qbit); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cl, err := f.client()
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -367,13 +428,16 @@ func (s *Server) saveQbit(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &f) {
 		return
 	}
-	f.resolve(s.cfg.Get().Qbit)
-	if _, err := backend.New(f.URL, f.Username, f.Password); err != nil {
+	if err := f.resolve(s.cfg.Get().Qbit); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := f.client(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	err := s.cfg.Update(func(c *config.Settings) {
-		c.Qbit.URL, c.Qbit.Username, c.Qbit.Password = f.URL, f.Username, f.Password
+		c.Qbit.URL, c.Qbit.Username, c.Qbit.Password, c.Qbit.APIKey = f.URL, f.Username, f.Password, f.APIKey
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
@@ -387,13 +451,18 @@ type sabForm struct {
 	APIKey string `json:"apiKey"`
 }
 
-// resolve fills a blank key from the saved settings ("keep the saved one").
-func (f *sabForm) resolve(saved config.Sab) {
+// resolve fills a blank key from the saved settings ("keep the saved one"), but only for the
+// same host: a saved key is never sent to a new address.
+func (f *sabForm) resolve(saved config.Sab) error {
 	f.URL = strings.TrimSpace(f.URL)
 	f.APIKey = strings.TrimSpace(f.APIKey)
-	if f.APIKey == "" {
+	if f.APIKey == "" && saved.APIKey != "" {
+		if hostOf(f.URL) != hostOf(saved.URL) {
+			return errors.New("type the API key again when you change the address to another host")
+		}
 		f.APIKey = saved.APIKey
 	}
+	return nil
 }
 
 func (s *Server) testSab(w http.ResponseWriter, r *http.Request) {
@@ -401,7 +470,10 @@ func (s *Server) testSab(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &f) {
 		return
 	}
-	f.resolve(s.cfg.Get().Sab)
+	if err := f.resolve(s.cfg.Get().Sab); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	cl, err := sabbackend.New(f.URL, f.APIKey)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -422,7 +494,10 @@ func (s *Server) saveSab(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &f) {
 		return
 	}
-	f.resolve(s.cfg.Get().Sab)
+	if err := f.resolve(s.cfg.Get().Sab); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if _, err := sabbackend.New(f.URL, f.APIKey); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -467,27 +542,49 @@ func (s *Server) saveEmulatedSab(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildClients(r))
 }
 
+// emulatedQbitSet says whether HolyArrs has some way to sign in to the emulated qBittorrent.
+func emulatedQbitSet(e config.EmulatedQbit) bool {
+	return (e.Username != "" && e.Password != "") || e.APIKey != ""
+}
+
 func (s *Server) saveEmulated(w http.ResponseWriter, r *http.Request) {
 	var f struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		APIKey   string `json:"apiKey"`
 	}
 	if !readJSON(w, r, &f) {
 		return
 	}
+	saved := s.cfg.Get().Emulated
 	f.Username = strings.TrimSpace(f.Username)
+	f.APIKey = strings.TrimSpace(f.APIKey)
 	if f.Password == "" {
-		f.Password = s.cfg.Get().Emulated.Password
+		f.Password = saved.Password
 	}
-	if f.Username == "" {
+	if f.APIKey == "" {
+		f.APIKey = saved.APIKey
+	}
+	switch {
+	case f.Username == "" && f.Password != "" && f.APIKey == "":
 		writeErr(w, http.StatusBadRequest, "username is required")
 		return
-	}
-	if f.Password == "" {
+	case f.Username != "" && f.Password == "":
 		writeErr(w, http.StatusBadRequest, "password is required")
 		return
+	case f.APIKey != "" && len(f.APIKey) < 8:
+		writeErr(w, http.StatusBadRequest, "make the API key at least 8 characters (use Generate)")
+		return
+	case strings.ContainsAny(f.APIKey, " \r\n"):
+		writeErr(w, http.StatusBadRequest, "the API key cannot contain spaces")
+		return
+	case !emulatedQbitSet(config.EmulatedQbit{Username: f.Username, Password: f.Password, APIKey: f.APIKey}):
+		writeErr(w, http.StatusBadRequest, "set a username and password, an API key, or both")
+		return
 	}
-	if err := s.cfg.Update(func(c *config.Settings) { c.Emulated.Username, c.Emulated.Password = f.Username, f.Password }); err != nil {
+	if err := s.cfg.Update(func(c *config.Settings) {
+		c.Emulated.Username, c.Emulated.Password, c.Emulated.APIKey = f.Username, f.Password, f.APIKey
+	}); err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
 		return
 	}
@@ -583,10 +680,29 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if len(s.cfg.Profiles()) == 0 {
 		add(false, "Profiles", "none yet: nothing will be processed. Add one under Profiles.")
 	}
-	if cfg.Emulated.Username == "" || cfg.Emulated.Password == "" {
+	if !emulatedQbitSet(cfg.Emulated) {
 		add(false, "Emulated qBittorrent", "credentials for HolyArrs are not set; logins will be refused")
 	} else {
 		add(true, "Emulated qBittorrent", "credentials set; reachable on the GUI port (also under /qbit)"+portNote(s.frontPort))
+	}
+	switch st := s.auth.Status(); {
+	case !st.Required:
+		add(false, "GUI password", "none is set: anyone who can reach this port can change settings and replace files. Set one under Settings > Security.")
+	case st.Source == "env":
+		add(true, "GUI password", "set by the GUI_PASSWORD environment variable")
+	default:
+		add(true, "GUI password", "set (stored as a salted hash)")
+	}
+	if e := s.cfg.SecretsError(); e != "" {
+		add(false, "Stored credentials", e)
+	}
+	switch src := s.cfg.SecretsSource(); {
+	case src == "":
+		add(false, "Credential encryption", "saved passwords and API keys are stored as they are (no encryption key)")
+	case strings.Contains(src, "environment"):
+		add(true, "Credential encryption", "saved passwords and API keys are encrypted with the key from the "+src)
+	default:
+		add(true, "Credential encryption", "saved passwords and API keys are encrypted with the "+src+". That keeps them out of a copy of the database alone; to keep the key outside the data folder as well, set the SECRET_KEY environment variable.")
 	}
 	caps := s.tools.Capabilities()
 	switch {

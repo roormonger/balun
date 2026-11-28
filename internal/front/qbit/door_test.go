@@ -25,6 +25,7 @@ type env struct {
 	door *httptest.Server
 	st   *store.Store
 	hc   *http.Client
+	cfg  *config.Service
 }
 
 func setup(t *testing.T) *env {
@@ -49,7 +50,7 @@ func setup(t *testing.T) *env {
 	door := httptest.NewServer(front.New(cfg, backend.NewProvider(cfg), st))
 	t.Cleanup(door.Close)
 	jar, _ := cookiejar.New(nil)
-	return &env{fake: fake, door: door, st: st, hc: &http.Client{Jar: jar}}
+	return &env{fake: fake, door: door, st: st, hc: &http.Client{Jar: jar}, cfg: cfg}
 }
 
 func (e *env) login(t *testing.T, user, pass string) string {

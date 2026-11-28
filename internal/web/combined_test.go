@@ -21,6 +21,7 @@ import (
 )
 
 func TestEverythingOnTheGUIPort(t *testing.T) {
+	t.Setenv("GUI_PASSWORD", "gui-secret-pw") // the doors have their own credentials: the GUI password is not theirs
 	fq, fs := testutil.NewFakeQbit(), testutil.NewFakeSab()
 	defer fq.Close()
 	defer fs.Close()
@@ -88,8 +89,11 @@ func TestEverythingOnTheGUIPort(t *testing.T) {
 	}
 
 	// the GUI and its API are untouched, and each door still logs under its own source
-	if code, body := get(http.DefaultClient, "/api/health"); code != 200 || !strings.Contains(body, `"items"`) {
-		t.Fatalf("gui api: %d", code)
+	if code, _ := get(http.DefaultClient, "/api/health"); code != http.StatusUnauthorized {
+		t.Fatalf("the GUI's API is behind its password even on the shared port: %d", code)
+	}
+	if code, body := get(http.DefaultClient, "/api/auth/status"); code != 200 || !strings.Contains(body, `"required":true`) {
+		t.Fatalf("auth status: %d %q", code, body)
 	}
 	if code, _ := get(http.DefaultClient, "/settings"); code != 200 && code != http.StatusServiceUnavailable {
 		t.Fatalf("gui page: %d", code)

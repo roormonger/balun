@@ -1,15 +1,15 @@
 import { Alert, Button, Card, Chip, Input, Label, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
-import { api, errMsg, type ClientsView, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
-import { Num } from '../components/Form'
+import { api, errMsg, type AuthStatus, type ClientsView, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
+import { Num, Pick } from '../components/Form'
 import { MappingResult } from '../components/PathChecks'
 import { usePoll } from '../usePoll'
 import { ErrorAlert } from './Jobs'
 
-export default function Settings() {
+export default function Settings({ onAuthChange }: { onAuthChange: () => void }) {
   const { data, error, setData } = usePoll<ClientsView>('/clients')
   if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
-  return <SettingsForm view={data} onView={setData} />
+  return <SettingsForm view={data} onView={setData} onAuthChange={onAuthChange} />
 }
 
 const cleaned = (rs: PathRule[]) => rs.filter((r) => r.client || r.app)
@@ -154,8 +154,11 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
   const q = view.qbit
   const { busy, run } = useRun(onView)
   const [url, setUrl] = useState(q.url)
+  const [method, setMethod] = useState<'password' | 'key'>(q.method)
   const [user, setUser] = useState(q.username)
   const [pass, setPass] = useState('')
+  const [key, setKey] = useState('')
+  const body = { url, method, username: user, password: pass, apiKey: key }
   return (
     <Card>
       <Card.Header>
@@ -169,21 +172,41 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
             <Label>URL</Label>
             <Input variant="secondary" placeholder="http://qbittorrent:8080" />
           </TextField>
-          <TextField value={user} onChange={setUser}>
-            <Label>Username</Label>
-            <Input variant="secondary" autoComplete="off" />
-          </TextField>
-          <TextField value={pass} onChange={setPass} type="password">
-            <Label>Password {q.hasPassword && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
-            <Input variant="secondary" autoComplete="new-password" />
-          </TextField>
+          <Pick
+            label="Sign in with"
+            value={method}
+            options={[
+              { id: 'password', label: 'Username and password' },
+              { id: 'key', label: 'API key (qBittorrent 5.2 or newer)' },
+            ]}
+            onChange={(v) => setMethod(v as 'password' | 'key')}
+          />
+          {method === 'password' ? (
+            <>
+              <TextField value={user} onChange={setUser}>
+                <Label>Username</Label>
+                <Input variant="secondary" autoComplete="off" />
+              </TextField>
+              <TextField value={pass} onChange={setPass} type="password">
+                <Label>Password {q.hasPassword && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+                <Input variant="secondary" autoComplete="new-password" />
+              </TextField>
+            </>
+          ) : (
+            <TextField value={key} onChange={setKey} type="password">
+              <Label>API key {q.hasApiKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+              <Input variant="secondary" autoComplete="new-password" />
+              <p className="text-xs text-muted">Make one in qBittorrent under Options &gt; Web UI.</p>
+            </TextField>
+          )}
           <div className="flex gap-2">
             <Button
               isPending={busy === 'save'}
               onPress={() =>
                 run('save', 'Saved.', () =>
-                  api<ClientsView>('PUT', '/clients/qbit', { url, username: user, password: pass }).then((v) => {
+                  api<ClientsView>('PUT', '/clients/qbit', body).then((v) => {
                     setPass('')
+                    setKey('')
                     return v
                   }),
                 )
@@ -196,7 +219,7 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
               isPending={busy === 'test'}
               onPress={() =>
                 run('test', '', () =>
-                  api<{ version: string }>('POST', '/clients/qbit/test', { url, username: user, password: pass }).then(
+                  api<{ version: string }>('POST', '/clients/qbit/test', body).then(
                     (r) => `Connected to qBittorrent ${r.version} (not saved yet; press Save)`,
                   ),
                 )
@@ -299,6 +322,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
   const { busy, run } = useRun(onView)
   const [user, setUser] = useState(view.emulated.username)
   const [pass, setPass] = useState('')
+  const [qkey, setQkey] = useState('')
   const [key, setKey] = useState('')
   return (
     <Card>
@@ -323,13 +347,24 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             </Label>
             <Input variant="secondary" autoComplete="new-password" />
           </TextField>
-          <div>
+          <TextField value={qkey} onChange={setQkey}>
+            <Label>
+              API key for HolyArrs (optional){' '}
+              {view.emulated.hasApiKey && <span className="text-muted">(saved; leave blank to keep it)</span>}
+            </Label>
+            <Input variant="secondary" autoComplete="off" />
+            <p className="text-xs text-muted">
+              An alternative to the username and password, the way qBittorrent 5.2 and newer sign in. Fill in either, or both.
+            </p>
+          </TextField>
+          <div className="flex gap-2">
             <Button
               isPending={busy === 'emu'}
               onPress={() =>
                 run('emu', 'Saved the credentials HolyArrs will use.', () =>
-                  api<ClientsView>('PUT', '/clients/emulated', { username: user, password: pass }).then((v) => {
+                  api<ClientsView>('PUT', '/clients/emulated', { username: user, password: pass, apiKey: qkey }).then((v) => {
                     setPass('')
+                    setQkey('')
                     return v
                   }),
                 )
@@ -337,7 +372,11 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             >
               Save
             </Button>
+            <Button variant="secondary" onPress={() => setQkey('qbt_' + generateKey())}>
+              Generate key
+            </Button>
           </div>
+          {qkey && <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards.</p>}
         </div>
 
         <div className="flex flex-col gap-3 border-t border-separator pt-5">
@@ -467,6 +506,97 @@ function HolyArrsApiForm({ view, onView }: { view: HolyArrsView; onView: (v: Hol
   )
 }
 
+function SecurityCard({ onAuthChange }: { onAuthChange: () => void }) {
+  const { data, setData } = usePoll<AuthStatus>('/auth/status')
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [again, setAgain] = useState('')
+  const [busy, setBusy] = useState('')
+  if (!data) return <Spinner />
+
+  const has = data.required
+  const tooShort = next.length > 0 && next.length < 8
+  const mismatch = again.length > 0 && next !== again
+  const ready = next.length >= 8 && next === again && (!has || current !== '')
+
+  async function call(name: string, method: string, path: string, body: unknown, done: string) {
+    setBusy(name)
+    try {
+      setData(await api<AuthStatus>(method, path, body))
+      setCurrent('')
+      setNext('')
+      setAgain('')
+      toast.success(done)
+      onAuthChange()
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>Security</Card.Title>
+        <Card.Description>
+          {has
+            ? data.source === 'env'
+              ? 'The GUI is protected by the GUI_PASSWORD environment variable. Change or remove it there.'
+              : 'The GUI is protected by a password. It is stored as a salted hash, never as typed.'
+            : 'The GUI has no password: anyone who can reach this port can change settings and replace files. Set one.'}
+        </Card.Description>
+      </Card.Header>
+      <Card.Content className="flex flex-col gap-4">
+        {data.canChange && (
+          <>
+            {has && (
+              <TextField value={current} onChange={setCurrent} type="password">
+                <Label>Current password</Label>
+                <Input variant="secondary" autoComplete="current-password" />
+              </TextField>
+            )}
+            <TextField value={next} onChange={setNext} type="password">
+              <Label>{has ? 'New password' : 'Password'}</Label>
+              <Input variant="secondary" autoComplete="new-password" />
+              {tooShort && <p className="text-xs text-danger">At least 8 characters.</p>}
+            </TextField>
+            <TextField value={again} onChange={setAgain} type="password">
+              <Label>Type it again</Label>
+              <Input variant="secondary" autoComplete="new-password" />
+              {mismatch && <p className="text-xs text-danger">The two do not match.</p>}
+            </TextField>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                isPending={busy === 'set'}
+                isDisabled={!ready}
+                onPress={() => call('set', 'PUT', '/auth/password', { current, password: next }, has ? 'Password changed.' : 'Password set.')}
+              >
+                {has ? 'Change password' : 'Set password'}
+              </Button>
+              {has && (
+                <Button
+                  variant="ghost"
+                  isPending={busy === 'remove'}
+                  isDisabled={current === ''}
+                  onPress={() => call('remove', 'POST', '/auth/password/remove', { current }, 'Password removed. The GUI is open to anyone who can reach it.')}
+                >
+                  Remove password
+                </Button>
+              )}
+            </div>
+            {has && <p className="text-xs text-muted">Changing the password signs out every other browser. Forgot it? Set GUI_PASSWORD in the environment and restart.</p>}
+          </>
+        )}
+        <p className="text-xs text-muted">
+          Saved passwords and API keys (qBittorrent, SABnzbd, HolyArrs) are encrypted in the database. The key comes from the SECRET_KEY
+          environment variable, or from a key file in the data folder. See the Health page for which.
+        </p>
+      </Card.Content>
+    </Card>
+  )
+}
+
 function LogsCard() {
   const { data, error, setData } = usePoll<LogSettingsView>('/logs/settings')
   if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
@@ -545,7 +675,7 @@ function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSett
   )
 }
 
-function SettingsForm({ view, onView }: { view: ClientsView; onView: (v: ClientsView) => void }) {
+function SettingsForm({ view, onView, onAuthChange }: { view: ClientsView; onView: (v: ClientsView) => void; onAuthChange: () => void }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -579,7 +709,10 @@ function SettingsForm({ view, onView }: { view: ClientsView; onView: (v: Clients
         <QbitCard view={view} onView={onView} />
         <SabCard view={view} onView={onView} />
         <HolyArrsCard view={view} onView={onView} />
-        <LogsCard />
+        <div className="flex flex-col gap-5">
+          <LogsCard />
+          <SecurityCard onAuthChange={onAuthChange} />
+        </div>
       </div>
     </div>
   )

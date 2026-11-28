@@ -17,6 +17,7 @@ import (
 	"holytranscode/internal/config"
 	front "holytranscode/internal/front/qbit"
 	sabfront "holytranscode/internal/front/sab"
+	"holytranscode/internal/secrets"
 	"holytranscode/internal/store"
 	"holytranscode/internal/web"
 )
@@ -43,9 +44,17 @@ func main() {
 	}
 	defer st.Close()
 
-	cfg, err := config.Load(st)
+	box, err := secrets.Open(dataDir)
+	if err != nil {
+		log.Fatalf("secret key: %v", err)
+	}
+	log.Printf("saved credentials are encrypted with the %s", box.Source)
+	cfg, err := config.LoadWithSecrets(st, box)
 	if err != nil {
 		log.Fatalf("settings: %v", err)
+	}
+	if msg := cfg.SecretsError(); msg != "" {
+		log.Printf("WARNING: %s", msg)
 	}
 	prov := backend.NewProvider(cfg)
 	sabProv := sabbackend.NewProvider(cfg)
