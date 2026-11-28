@@ -233,7 +233,7 @@ The front door answers from our DB plus a fresh poll of the real client (poll in
 |---|---|---|---|
 | downloading | real client's state, passed through | `real * download_share` | real client's |
 | scanning / queued / processing | `downloading` | `download_share + enc_progress * encode_share`, capped at 0.999 | real client's (nothing imports yet) |
-| published (output) | `stoppedUP` (qBittorrent 5; `pausedUP` on older versions), with `ratio` and `seeding_time` reported at or above the seed limits | 1.0 | `save_path` = `output_dir`, `content_path` = our job folder |
+| published (output) | `stoppedUP` (qBittorrent 5; `pausedUP` on older versions): seeding is over | 1.0 | `save_path` = `output_dir`, `content_path` = our job folder |
 | published (passthrough) | real client's state | 1.0 | real client's paths |
 
 Other fields while in the processing band:
@@ -244,7 +244,15 @@ Other fields while in the processing band:
 - Reported progress is monotonic: store `max_reported_progress` and never go below it.
 - `files` (from `/torrents/files`): while processing, the real client's file list; after publish, our output files with `progress: 1`.
 
-**Move, not copy (decided).** The transcoded file in the output folder is only a hand-off: it must end up in the library and leave the output folder, while the real download stays untouched and seeding in the real client. Sonarr and Radarr only *move* a torrent's file when the client reports it as safe to move (stopped/paused after seeding and the seed limits reached); while a torrent looks like it is still seeding they hardlink or copy and leave the original behind. So a published job is reported as `stoppedUP`/`pausedUP`, with its ratio and seeding time reported high enough to satisfy the seed limits (those come from the real client's preferences, which we pass through). The real torrent keeps seeding regardless: this only describes our emulated copy. UNVERIFIED for HolyArrs: the stub phase must check that it moves the file and then sends a delete.
+**How HolyArrs imports (from its docs, https://docs.holyarrs.com; this replaces an earlier wrong assumption).** HolyArrs decides by the *kind* of downloader, not by the reported state. A torrent file is hardlinked into the Library (same mount and disk) or copied (different mounts); it is never moved, and the torrent keeps seeding. Only usenet downloads (and files HolyArrs unpacked itself) are moved. Torrent Releases go only to torrent downloaders and usenet Releases only to usenet ones, so a SABnzbd-style front door cannot receive torrent grabs.
+
+Consequences for the qBittorrent front door:
+- Put the output folder on the **same mount** as the Library (one shared parent such as `/data`, mounted at the same path in HolyArrs and in this app). Then the import is a hardlink: no extra space, and our name in the output folder is just a second name for the library file. Separate mounts force a full copy and the file sits twice.
+- A finished job is reported as `stoppedUP`/`pausedUP` (seeding over). With "Remove after seeding" on for our downloader entry in HolyArrs (and "HolyArrs can change this Downloader" on), HolyArrs imports, then removes the download with its files: we delete our output name and do not forward that delete to the real client (section 5).
+- Safety net if that is off: our own cleanup removes the output file once it has another hardlink (link count above 1), or after a configurable time, or after HolyArrs reports the import through its API (`GET /api/v1/imports`, `/api/v1/events`; scope `manage_library`).
+- HolyArrs only imports from known places: the output folder must be covered by a path pair on the downloader, or added under Settings > Library folders > Extra import folders (or `HOLYARRS_SAVE_PATH`), or the import is refused as "path is not allowed".
+- Stall rules: no progress for 6 h counts as stalled and after 24 h HolyArrs tries the next Release; paused time and repairing/unpacking at 100% do not count. Keep the fake progress advancing during a transcode.
+- qBittorrent sign-in in HolyArrs can be an API key (qBittorrent 5.2+) or username and password. The front door only supports username and password for now.
 
 UNVERIFIED and to test first: whether HolyArrs imports on `uploading`/`stalledUP`/`pausedUP`, whether it has a stall timeout for long `downloading` items, and which timestamp it reads for completion.
 

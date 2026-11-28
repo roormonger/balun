@@ -232,10 +232,14 @@ Idea from the user: transcode profiles, each linked to a download category, so m
 - One category per profile and one profile per category. Categories with no profile are passed through untouched.
 - An existing single-policy install is migrated to a profile named "Default".
 
-## 17. The transcoded file is moved, not copied
+## 17. What the HolyArrs docs say about imports (corrects an earlier assumption)
 
-The user does not want the transcoded file left in the finished/output folder: it should be moved into the library by HolyArrs, while the real download stays untouched in the download client (still seeding).
+Read from https://docs.holyarrs.com (Downloaders, Folders, Movie downloads, History, API routes):
 
-- *arr apps only move a torrent's file when the client reports it as safe to move (stopped or paused after seeding, seed limits met). While it looks like it is still seeding they hardlink or copy and leave the original. So a finished job is reported as `stoppedUP` (qBittorrent 5) or `pausedUP`, with ratio and seeding time high enough to meet the seed limits.
-- When HolyArrs then removes the download, we must not forward that delete to the real client for a published job: it would stop the seeding, and `deleteFiles=true` would delete the original. We delete our own output leftovers and remember the job as handled. Deletes of unfinished jobs (a cancelled grab) are still forwarded.
-- To be verified with HolyArrs in the stub phase.
+- HolyArrs imports by *kind* of downloader: torrent files are hardlinked (same mount and disk) or copied, never moved, and the torrent keeps seeding. Usenet files are moved (or copied across mounts, then HolyArrs clears the finished job and its files from SABnzbd or NZBGet).
+- Torrent Releases only go to torrent downloaders and usenet Releases only to usenet ones. So a SABnzbd-style front door cannot take torrent grabs; it is only useful for real usenet later (where "unpacking at 100%" does not count as a stall, so an "Extracting" status during transcoding fits).
+- So reporting `stoppedUP` does not make HolyArrs move a torrent file. It is still useful: it means seeding is over, which lets HolyArrs's "Remove after seeding" delete our output after the import. We then delete only our own output and never forward that delete to the real client.
+- Keep the output folder on the same mount as the Library so the import is a hardlink (no double space).
+- The output folder must be a place HolyArrs may import from: a downloader path pair, or Settings > Library folders > Extra import folders.
+- Stall timers: 6 h without progress is stalled, 24 h without progress tries the next Release; paused time and unpacking at 100% do not count.
+- HolyArrs has a documented API (`/api/v1`, `X-Api-Key`, scopes). Useful routes: `GET /api/v1/imports`, `GET /api/v1/events`, `GET /api/v1/downloads`, `POST /api/v1/downloads/{id}/remove`. A cleanup job can use `imports`/`events` to see that an item was imported before deleting our output. Not needed to start with.
