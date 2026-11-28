@@ -89,3 +89,12 @@ Every push to `main` runs the tests and publishes `ghcr.io/roormonger/holy-trans
 (plus a short-sha tag, and a version tag for `v*` tags) via `.github/workflows/docker.yml`.
 `docker-compose.yml` is a ready stack for Dockhand: edit the host paths, deploy, and
 redeploy (pull) after a new build to update.
+
+## ffmpeg and the GPU
+
+The image ships a static ffmpeg/ffprobe (BtbN build) with NVENC/NVDEC. The NVIDIA driver
+libraries come from the host through the NVIDIA container toolkit, so the container needs
+GPU access (the `deploy.resources.reservations.devices` block in `docker-compose.yml`, or
+`--gpus all` with `docker run`). The Health page checks the ffmpeg build and has a
+"Test the GPU" button that encodes 8-bit and 10-bit clips with NVENC and decodes one with
+NVDEC. Outside Docker, set `FFMPEG_PATH` / `FFPROBE_PATH` if the programs are not on PATH.

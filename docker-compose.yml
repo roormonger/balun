@@ -12,14 +12,14 @@ services:
       - /path/to/downloads:/downloads:ro
       - /path/to/transcoded:/transcoded
       - /path/to/scratch:/work
-    # GPU access arrives with the pipeline phase:
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu, video]
+    # NVIDIA GPU (needs the NVIDIA container toolkit on the host)
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, video, compute, utility]
 
 volumes:
   holy-transcode-data:

@@ -162,3 +162,15 @@ export interface PathsReport {
   publishNote: string
   reportedOutput: string
 }
+
+export interface GpuStep {
+  name: string
+  ok: boolean
+  detail?: string
+}
+
+export interface GpuReport {
+  ok: boolean
+  gpu?: string
+  steps: GpuStep[]
+}

@@ -1,6 +1,3 @@
-# Phase 1 image: GUI + emulated qBittorrent only. ffmpeg and the NVIDIA runtime
-# arrive with the pipeline phase (see SPEC.md section 15).
-
 # 1. Build the React app (output goes to internal/web/dist, which Go embeds)
 FROM node:24-alpine AS web
 WORKDIR /src/web
@@ -18,9 +15,24 @@ COPY . .
 COPY --from=web /src/internal/web/dist ./internal/web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/holytranscode ./cmd/holytranscode
 
-FROM gcr.io/distroless/static-debian12
+# 3. A static ffmpeg build with NVENC/NVDEC (BtbN builds; the NVIDIA libraries themselves
+#    are injected at run time by the NVIDIA container toolkit).
+FROM debian:bookworm-slim AS ffmpeg
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /ff
+RUN curl -fsSL -o ff.tar.xz \
+      https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-linux64-gpl-7.1.tar.xz \
+    && tar -xf ff.tar.xz --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' \
+    && ./ffmpeg -hide_banner -version | head -1 && ./ffprobe -hide_banner -version | head -1
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=ffmpeg /ff/ffmpeg /ff/ffprobe /usr/local/bin/
 COPY --from=build /out/holytranscode /holytranscode
-ENV DATA_DIR=/data WEB_LISTEN=:8080 QBIT_LISTEN=:8081
+ENV DATA_DIR=/data WEB_LISTEN=:8080 QBIT_LISTEN=:8081 \
+    NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 VOLUME /data
 EXPOSE 8080 8081
 ENTRYPOINT ["/holytranscode"]

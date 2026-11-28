@@ -16,6 +16,7 @@ import (
 
 	backend "holytranscode/internal/backend/qbit"
 	"holytranscode/internal/config"
+	"holytranscode/internal/ffmpeg"
 	front "holytranscode/internal/front/qbit"
 	"holytranscode/internal/pathmap"
 	"holytranscode/internal/store"
@@ -31,6 +32,7 @@ type Server struct {
 	prov      *backend.Provider
 	frontPort string
 	static    fs.FS
+	tools     *ffmpeg.Tools
 }
 
 // New builds the GUI server. frontAddr is the listen address of the emulated
@@ -40,7 +42,7 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, frontAddr
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, st: st, prov: prov, static: sub}
+	s := &Server{cfg: cfg, st: st, prov: prov, static: sub, tools: ffmpeg.FromEnv()}
 	if _, port, err := net.SplitHostPort(frontAddr); err == nil {
 		s.frontPort = port
 	}
@@ -63,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/transcode", s.putTranscode)
 	mux.HandleFunc("GET /api/requests", s.requests)
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("POST /api/gpu/test", s.gpuTest)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such API endpoint")
 	})
@@ -499,6 +502,24 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	} else {
 		add(true, "Emulated qBittorrent", "credentials set; listening on port "+s.frontPort)
 	}
-	add(true, "GPU / ffmpeg", "not checked yet (added in the pipeline phase)")
+	caps := s.tools.Capabilities()
+	switch {
+	case caps.Error != "":
+		add(false, "ffmpeg", caps.Error)
+	case !caps.HEVCNvenc:
+		add(false, "ffmpeg", "version "+caps.FFmpegVersion+" has no NVENC (hevc_nvenc) encoder, so GPU encoding is not possible with it")
+	case !caps.CUDA:
+		add(false, "ffmpeg", "version "+caps.FFmpegVersion+" has no CUDA decoding")
+	default:
+		add(true, "ffmpeg", "version "+caps.FFmpegVersion+" with NVENC and CUDA support. Use “Test the GPU” to prove the card works.")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// gpuTest really encodes and decodes a short clip on the GPU. It takes a few seconds,
+// so it only runs on request.
+func (s *Server) gpuTest(w http.ResponseWriter, r *http.Request) {
+	c, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.tools.TestGPU(c))
 }
