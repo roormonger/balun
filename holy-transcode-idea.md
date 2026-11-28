@@ -284,3 +284,9 @@ What an API connection could add later (optional; the API is documented, keys ha
 3. **What a download is for** (`/api/v1/downloads/{id}/detail`): the title, the Version and the audio languages it needs, so the tracks to keep could come from the title instead of a fixed profile list.
 
 None of these is needed to start. Decision: build the stub phase and a first real run without the API, see what HolyArrs does, and add an optional HolyArrs connection to Settings only if the log shows a need.
+
+## 23. Connecting to the HolyArrs API (step one)
+
+Decision: yes, add the optional connection described in section 22. First step, built: Settings has a "HolyArrs API (optional)" section (inside the HolyArrs card) with the address and an API key. The app only reads, so the key needs just the `read` scope. The address can include HolyArrs's URL base (`http://host:6262/holyarrs`); a pasted `/api/v1` is cut off. The key travels only in the `X-Api-Key` header, is never returned by the app, never shown in a log or error, and is never sent to a different host than the one it was saved for (change the address and the key must be typed again). "Test connection" checks the health route and then tries each read route the planned features need (downloads, imports, history events, downloader settings, import folders) and says which this key may use. Health shows a "HolyArrs API" row once it is configured.
+
+Next steps (not built): the setup check, import outcomes in the job log, and per-download needs (section 22). The response shapes of those routes are not documented in the public docs (HolyArrs serves an OpenAPI file at `/api/v1/openapi.json` to a signed-in user), so they will be built against real responses from the connected instance.

@@ -1,6 +1,6 @@
-import { Alert, Button, Card, Input, Label, Spinner, TextField, toast } from '@heroui/react'
+import { Alert, Button, Card, Chip, Input, Label, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
-import { api, errMsg, type ClientsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
+import { api, errMsg, type ClientsView, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
 import { Num } from '../components/Form'
 import { MappingResult } from '../components/PathChecks'
 import { usePoll } from '../usePoll'
@@ -353,8 +353,103 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
           </div>
           {key && <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards.</p>}
         </div>
+
+        <HolyArrsApiSection />
       </Card.Content>
     </Card>
+  )
+}
+
+// This app's own read-only access to the HolyArrs API. Optional: it lets the app check the
+// HolyArrs setup and explain what happened to an import.
+function HolyArrsApiSection() {
+  const { data, error, setData } = usePoll<HolyArrsView>('/holyarrs')
+  if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
+  return <HolyArrsApiForm key={data.url} view={data} onView={setData} />
+}
+
+function HolyArrsApiForm({ view, onView }: { view: HolyArrsView; onView: (v: HolyArrsView) => void }) {
+  const [url, setUrl] = useState(view.url)
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState('')
+  const [report, setReport] = useState<HolyArrsReport | null>(null)
+
+  async function save(remove = false) {
+    setBusy(remove ? 'remove' : 'save')
+    try {
+      const v = await api<HolyArrsView>('PUT', '/holyarrs', { url: remove ? '' : url, apiKey: remove ? '' : key })
+      setKey('')
+      setReport(null)
+      if (remove) setUrl('')
+      onView(v)
+      toast.success(remove ? 'Removed the connection to HolyArrs.' : v.connected ? 'Saved. Connected to HolyArrs.' : 'Saved.')
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function test() {
+    setBusy('test')
+    try {
+      setReport(await api<HolyArrsReport>('POST', '/holyarrs/test', { url, apiKey: key }))
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-separator pt-5">
+      <Heading>HolyArrs API (optional)</Heading>
+      <p className="text-sm text-muted">
+        Lets this app read what HolyArrs knows (its downloads, imports and settings), to check your setup and explain what happened to an
+        import. It only reads. In HolyArrs, make a key under Settings &gt; API with the <strong>read</strong> scope.
+      </p>
+      <TextField value={url} onChange={setUrl}>
+        <Label>HolyArrs address</Label>
+        <Input variant="secondary" placeholder="http://192.168.1.10:6262" />
+        <p className="text-xs text-muted">If HolyArrs runs under a URL base, add it: http://host:6262/holyarrs</p>
+      </TextField>
+      <TextField value={key} onChange={setKey} type="password">
+        <Label>API key {view.hasKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+        <Input variant="secondary" autoComplete="new-password" />
+      </TextField>
+      <div className="flex flex-wrap gap-2">
+        <Button isPending={busy === 'save'} onPress={() => save()}>
+          Save
+        </Button>
+        <Button variant="secondary" isPending={busy === 'test'} isDisabled={url.trim() === ''} onPress={test}>
+          Test connection
+        </Button>
+        {view.configured && (
+          <Button variant="ghost" isPending={busy === 'remove'} onPress={() => save(true)}>
+            Remove
+          </Button>
+        )}
+      </div>
+      {view.configured && view.connected && (
+        <p className="text-sm text-success">Connected{view.version ? `: HolyArrs ${view.version}` : ''}</p>
+      )}
+      {view.configured && !view.connected && view.error && <p className="text-sm text-danger">{view.error}</p>}
+      {report && (
+        <div className="flex flex-col gap-2 rounded-lg border border-separator p-3 text-sm">
+          {report.error && <p className="text-danger">{report.error}</p>}
+          {report.connected && <p className="text-success">HolyArrs answered{report.version ? ` (version ${report.version})` : ''}. What this key may read:</p>}
+          {report.probes.map((p) => (
+            <div key={p.path} className="flex flex-wrap items-start gap-2">
+              <Chip size="sm" color={p.ok ? 'success' : 'danger'}>
+                {p.ok ? 'allowed' : 'not allowed'}
+              </Chip>
+              <span className="font-medium">{p.name}</span>
+              {p.detail && <span className="text-muted">{p.detail}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 

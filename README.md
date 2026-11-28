@@ -111,3 +111,7 @@ Each manual job keeps a processing log (probe result, plan, the exact ffmpeg com
 ## Settings page and screen size
 
 The Settings page holds the qBittorrent and SABnzbd connections (each with its own folder mapping), what HolyArrs connects to, and the log retention rules (keep the logs of the newest N jobs, default 500; delete logs older than N days). The whole GUI is fluid: it uses the full width of the window, and the Settings cards go from one column to two and, on an ultrawide screen (2400 px and wider), four across.
+
+### HolyArrs API (optional)
+
+In Settings, under HolyArrs, you can give this app the address of HolyArrs and an API key (make one in HolyArrs under Settings > API with the **read** scope). The app only reads. It is not needed to transcode; it will be used to check your HolyArrs setup and to explain import results. "Test connection" shows which parts of the API the key may use.

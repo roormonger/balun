@@ -40,12 +40,19 @@ type EmulatedQbit struct {
 	Password string `json:"password"`
 }
 
+// HolyArrs is this app's own (read-only) access to the HolyArrs API, optional.
+type HolyArrs struct {
+	URL    string `json:"url"`
+	APIKey string `json:"apiKey"`
+}
+
 // Settings is everything configurable about the download clients.
 type Settings struct {
 	Qbit        Qbit         `json:"qbit"`
 	Emulated    EmulatedQbit `json:"emulated_qbit"`
 	Sab         Sab          `json:"sab"`
 	EmulatedSab EmulatedSab  `json:"emulated_sab"`
+	HolyArrs    HolyArrs     `json:"holyarrs"`
 }
 
 // Service gives concurrent-safe access to the settings.
@@ -113,4 +120,5 @@ func normalize(s *Settings) {
 	s.Sab.URL = strings.TrimRight(strings.TrimSpace(s.Sab.URL), "/")
 	s.Sab.APIKey = strings.TrimSpace(s.Sab.APIKey)
 	s.EmulatedSab.APIKey = strings.TrimSpace(s.EmulatedSab.APIKey)
+	s.HolyArrs.APIKey = strings.TrimSpace(s.HolyArrs.APIKey)
 }

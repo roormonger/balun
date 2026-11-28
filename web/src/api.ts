@@ -282,3 +282,19 @@ export interface LogSettingsView {
   stats: { jobs: number; lines: number }
   purged: number
 }
+
+export interface HolyArrsView {
+  url: string
+  hasKey: boolean
+  configured: boolean
+  connected: boolean
+  version: string
+  error: string
+}
+
+export interface HolyArrsReport {
+  connected: boolean
+  version?: string
+  error?: string
+  probes: { name: string; path: string; ok: boolean; status: number; detail?: string }[]
+}

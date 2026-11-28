@@ -20,6 +20,7 @@ import (
 	"holytranscode/internal/ffmpeg"
 	front "holytranscode/internal/front/qbit"
 	sabfront "holytranscode/internal/front/sab"
+	"holytranscode/internal/holyarrs"
 	"holytranscode/internal/manual"
 	"holytranscode/internal/pathmap"
 	"holytranscode/internal/store"
@@ -69,6 +70,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/clients/sab", s.saveSab)
 	mux.HandleFunc("POST /api/clients/sab/test", s.testSab)
 	mux.HandleFunc("PUT /api/clients/emulated-sab", s.saveEmulatedSab)
+	mux.HandleFunc("GET /api/holyarrs", s.getHolyArrs)
+	mux.HandleFunc("PUT /api/holyarrs", s.saveHolyArrs)
+	mux.HandleFunc("POST /api/holyarrs/test", s.testHolyArrs)
 	mux.HandleFunc("PUT /api/clients/pathmap", s.savePathMap)
 	mux.HandleFunc("POST /api/paths/check", s.checkPaths)
 	mux.HandleFunc("PUT /api/clients/emulated", s.saveEmulated)
@@ -555,6 +559,17 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			add(false, "Emulated SABnzbd", "the API key for HolyArrs is not set; requests will be refused")
 		} else {
 			add(true, "Emulated SABnzbd", "API key set; listening on port "+s.sabPort)
+		}
+	}
+	if h := cfg.HolyArrs; h.URL != "" {
+		c, cancel := ctx(r)
+		defer cancel()
+		if hc, err := holyarrs.New(h.URL, h.APIKey); err != nil {
+			add(false, "HolyArrs API", err.Error())
+		} else if rep := hc.Ping(c); rep.Connected {
+			add(true, "HolyArrs API", "connected"+map[bool]string{true: ", version " + rep.Version, false: ""}[rep.Version != ""])
+		} else {
+			add(false, "HolyArrs API", rep.Error)
 		}
 	}
 	if len(s.cfg.Profiles()) == 0 {
