@@ -267,3 +267,20 @@ Idea from the user: a logging system that records each item's processing flow. B
 ## 21. Settings page, log retention and a fluid layout
 
 The Download clients page became the Settings page: qBittorrent and SABnzbd side by side, each in its own card with its folder mapping inside it, then the HolyArrs settings and the Logs settings next to each other. Log retention: purge by count (default: keep the newest 500 job logs, oldest deleted first) and/or by age in days (default off). The GUI no longer has a maximum width: it scales to the window, because the user works on an ultrawide monitor.
+
+## 22. Do we need to talk to HolyArrs? (read from its docs)
+
+Answer: not for the core flow. What the docs show about what HolyArrs does with a finished download:
+
+- **Naming**: "Rename files when they are imported" is on by default, so HolyArrs renames the file to its own pattern (default `{title} ({year}) {quality}`). Our output file name only matters if the user turns that off. The file name rule in SPEC section 9 (codec token to x265, extension to .mkv) is therefore low risk. HolyArrs does refuse an import whose files do not match the Release name and removes the download, so keep the title, year and season/episode parts of the name untouched (we only change the codec token).
+- **Codec and audio are read from the file**, never from the release name. HolyArrs will see our output as HEVC with the tracks we kept.
+- **Audio languages decide whether a file meets a Version**: every language a Version lists must be among the file's audio tracks, checked on import. If a Version needs the original language (for example Japanese) and the profile only keeps English, the import waits for a decision. So a profile's "languages to keep" has to include what the matching HolyArrs Versions need. Profiles per category (for example an anime profile that keeps jpn and eng) are the way to do that.
+- Import mode, folders and cleanup are covered in section 17 (hardlink for torrents, "Remove after seeding", the output folder must be an allowed import place).
+
+What an API connection could add later (optional; the API is documented, keys have scopes, an OpenAPI file is served at `/api/v1/openapi.json` to a signed-in user):
+
+1. **Setup check** (needs the `settings` scope): read the downloader entry, its path pairs, the extra import folders and "Remove after seeding", and tell the user what is wrong (for example the output folder is not an allowed import place, or imports will be copies).
+2. **Import outcomes** (`GET /api/v1/imports`, `/events`, `/downloads`, scope `manage_library`): put "HolyArrs imported it by hardlink" or "import refused: the files do not match" into the job's log, and delete the leftover output safely once the import is confirmed.
+3. **What a download is for** (`/api/v1/downloads/{id}/detail`): the title, the Version and the audio languages it needs, so the tracks to keep could come from the title instead of a fixed profile list.
+
+None of these is needed to start. Decision: build the stub phase and a first real run without the API, see what HolyArrs does, and add an optional HolyArrs connection to Settings only if the log shows a need.
