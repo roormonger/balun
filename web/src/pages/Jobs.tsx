@@ -1,0 +1,88 @@
+import { Alert, Card, ProgressBar, Spinner, Table } from '@heroui/react'
+import { Link } from 'react-router'
+import { formatBytes, type JobsResponse } from '../api'
+import { usePoll } from '../usePoll'
+
+function Setup({ title, text }: { title: string; text: string }) {
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>{title}</Card.Title>
+        <Card.Description>
+          {text}{' '}
+          <Link className="text-accent underline" to="/clients">
+            Go to Download clients
+          </Link>
+          .
+        </Card.Description>
+      </Card.Header>
+    </Card>
+  )
+}
+
+export default function Jobs() {
+  const { data, error } = usePoll<JobsResponse>('/jobs', 3000)
+
+  if (!data) {
+    return error ? <ErrorAlert text={error} /> : <Spinner />
+  }
+  if (!data.configured) {
+    return <Setup title="No download client connected yet" text="Connect your real qBittorrent first." />
+  }
+  if (!data.category) {
+    return <Setup title="No category selected yet" text="Pick the category HolyArrs uses so we know which downloads to watch." />
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <h1 className="text-xl font-semibold">Jobs</h1>
+        <p className="text-sm text-muted">
+          Watching the category <code className="rounded bg-default px-1.5 py-0.5">{data.category}</code>. Anything else in qBittorrent is
+          ignored.
+        </p>
+      </div>
+      {data.error && <ErrorAlert text={`Could not read qBittorrent: ${data.error}`} />}
+      <Table>
+        <Table.ScrollContainer>
+          <Table.Content aria-label="Jobs" className="min-w-[640px]">
+            <Table.Header>
+              <Table.Column isRowHeader>Name</Table.Column>
+              <Table.Column>State</Table.Column>
+              <Table.Column>Progress</Table.Column>
+              <Table.Column>Size</Table.Column>
+            </Table.Header>
+            <Table.Body renderEmptyState={() => <span className="text-muted">No jobs right now.</span>}>
+              {data.jobs.map((t) => (
+                <Table.Row key={t.hash} id={t.hash}>
+                  <Table.Cell className="break-all">{t.name}</Table.Cell>
+                  <Table.Cell>{t.state}</Table.Cell>
+                  <Table.Cell>
+                    <ProgressBar aria-label={`${t.name} progress`} className="w-36" size="sm" value={t.progress * 100}>
+                      <ProgressBar.Output />
+                      <ProgressBar.Track>
+                        <ProgressBar.Fill />
+                      </ProgressBar.Track>
+                    </ProgressBar>
+                  </Table.Cell>
+                  <Table.Cell>{formatBytes(t.size)}</Table.Cell>
+                </Table.Row>
+              ))}
+            </Table.Body>
+          </Table.Content>
+        </Table.ScrollContainer>
+      </Table>
+    </div>
+  )
+}
+
+export function ErrorAlert({ text }: { text: string }) {
+  return (
+    <Alert status="danger">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Description>{text}</Alert.Description>
+      </Alert.Content>
+    </Alert>
+  )
+}

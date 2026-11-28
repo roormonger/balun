@@ -1,0 +1,81 @@
+// Command holytranscode runs the GUI and the emulated qBittorrent front door.
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	backend "holytranscode/internal/backend/qbit"
+	"holytranscode/internal/config"
+	front "holytranscode/internal/front/qbit"
+	"holytranscode/internal/store"
+	"holytranscode/internal/web"
+)
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	dataDir := env("DATA_DIR", "./data")
+	webAddr := env("WEB_LISTEN", ":8080")
+	qbitAddr := env("QBIT_LISTEN", ":8081")
+
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		log.Fatalf("data dir: %v", err)
+	}
+	st, err := store.Open(filepath.Join(dataDir, "holytranscode.db"))
+	if err != nil {
+		log.Fatalf("database: %v", err)
+	}
+	defer st.Close()
+
+	cfg, err := config.Load(st)
+	if err != nil {
+		log.Fatalf("settings: %v", err)
+	}
+	prov := backend.NewProvider(cfg)
+
+	gui, err := web.New(cfg, st, prov, qbitAddr)
+	if err != nil {
+		log.Fatalf("gui: %v", err)
+	}
+
+	servers := []*http.Server{
+		{Addr: webAddr, Handler: gui.Handler(), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: qbitAddr, Handler: front.New(cfg, prov, st), ReadHeaderTimeout: 10 * time.Second},
+	}
+	errc := make(chan error, len(servers))
+	for _, s := range servers {
+		go func(s *http.Server) {
+			log.Printf("listening on %s", s.Addr)
+			errc <- s.ListenAndServe()
+		}(s)
+	}
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	select {
+	case <-stop:
+		log.Print("shutting down")
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("server error: %v", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, s := range servers {
+		_ = s.Shutdown(ctx)
+	}
+}

@@ -1,0 +1,27 @@
+data/
+bin/
+web/node_modules/
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+
+# local settings, logs and secrets
+.env
+.env.*
+*.log
+*.db
+*.db-wal
+*.db-shm
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# AI-tooling files installed by HeroUI (regenerable; not part of the app)
+.agents/
+.claude/
+.heroui-docs/
+skills-lock.json
+AGENTS.md
+DESIGN.md

@@ -1,0 +1,84 @@
+# Holy Transcode
+
+See `holy-transcode-idea.md` (decisions) and `SPEC.md` (design). This is **phase 1**: GUI, client setup, and a passthrough emulated qBittorrent. No transcoding yet.
+
+Backend: Go (JSON API under `/api`, emulated qBittorrent on its own port). Frontend: React + HeroUI v3 + Tailwind v4 in `web/`, built into `internal/web/dist` and embedded in the Go binary.
+
+## Run (production-style, single binary)
+
+```powershell
+cd web; npm install; npm run build; cd ..
+go run ./cmd/holytranscode
+```
+
+- GUI: http://localhost:8080 (set the real qBittorrent, pick the category, set the credentials HolyArrs will use)
+- Emulated qBittorrent for HolyArrs: port 8081
+- Data (SQLite): `./data` (override with `DATA_DIR`; ports with `WEB_LISTEN`, `QBIT_LISTEN`)
+
+The Go binary embeds whatever is in `internal/web/dist`, so rebuild the frontend (`npm run build`) before `go build` / `go run` to pick up UI changes.
+
+## Develop the UI (hot reload)
+
+Two terminals (the Go server on 8090, which is what the Vite proxy expects):
+
+```powershell
+.\dev.ps1 -SkipWeb
+```
+
+```powershell
+cd web; npm run dev
+```
+
+Open the Vite URL it prints (usually http://localhost:5173); it forwards `/api` to the Go server on :8090. If you use another port, change the proxy target in `web/vite.config.ts`.
+
+## Rebuild and restart after edits
+
+```powershell
+.\dev.ps1            # rebuild web UI + Go binary, restart (GUI on http://localhost:8090)
+.\dev.ps1 -SkipWeb   # only Go changed
+.\dev.ps1 -Stop      # stop the app
+```
+
+Logs: `bin/dev.log`. Settings persist in `./data`.
+
+## Try it without a real qBittorrent
+
+```powershell
+go run ./cmd/devfake
+```
+
+It prints a URL; in the GUI use that URL with username `admin` and password `secret`.
+
+## Test
+
+```powershell
+go test ./...
+```
+
+Tests use a fake qBittorrent. There are no frontend tests yet. Nothing has been run against HolyArrs yet; that is the first manual check.
+
+## Docker
+
+```powershell
+docker build -t holytranscode .
+```
+
+Mounts (all folders are set in the GUI; see `holy-transcode-idea.md` section 15):
+
+| Mount | Mode | Purpose |
+|---|---|---|
+| `/data` | read-write | this app's database and settings |
+| `/downloads` | read-only | originals from the download client |
+| `/transcoded` | read-write | finished output (HolyArrs reads it too) |
+| `/work` | read-write, optional | scratch space, e.g. on a separate fast drive |
+
+```powershell
+docker run -p 8080:8080 -p 8081:8081 `
+  -v holytranscode-data:/data `
+  -v /path/to/downloads:/downloads:ro `
+  -v /path/to/transcoded:/transcoded `
+  -v /path/to/scratch:/work `
+  holytranscode
+```
+
+The image builds the React app in a Node stage first, then the Go binary.

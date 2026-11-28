@@ -1,0 +1,164 @@
+// Types and helpers for the Go JSON API (see internal/web/server.go).
+
+export interface Job {
+  hash: string
+  name: string
+  category: string
+  state: string
+  progress: number
+  size: number
+  dlspeed: number
+}
+
+export interface JobsResponse {
+  configured: boolean
+  category: string
+  error?: string
+  jobs: Job[]
+}
+
+export interface PathRule {
+  client: string
+  app: string
+}
+
+export interface ClientsView {
+  qbit: {
+    url: string
+    username: string
+    hasPassword: boolean
+    connected: boolean
+    version: string
+    connError: string
+    categories: string[]
+    categoryError: string
+    category: string
+    categoryMissing: boolean
+    pathMap: PathRule[]
+  }
+  emulated: { username: string; hasPassword: boolean }
+  front: { host: string; port: string }
+  setupDone: boolean
+}
+
+export interface EndpointSummary {
+  method: string
+  path: string
+  count: number
+  lastSeen: string
+  minStatus: number
+  maxStatus: number
+  note: string
+}
+
+export interface RequestLog {
+  id: number
+  ts: string
+  source: string
+  method: string
+  path: string
+  query: string
+  status: number
+  ms: number
+  note: string
+  detail: string
+}
+
+export interface RequestsResponse {
+  endpoints: EndpointSummary[]
+  requests: RequestLog[]
+}
+
+export interface HealthItem {
+  ok: boolean
+  name: string
+  detail: string
+}
+
+export class ApiError extends Error {}
+
+export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch('/api' + path, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  let data: unknown = null
+  try {
+    data = await res.json()
+  } catch {
+    // non-JSON body
+  }
+  if (!res.ok) {
+    const msg = (data as { error?: string } | null)?.error
+    throw new ApiError(msg ?? `Request failed (HTTP ${res.status})`)
+  }
+  return data as T
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  const units = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+  let v = n / 1024
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v.toFixed(1)} ${units[i]}`
+}
+
+export function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+export interface Transcode {
+  paths: { outputDir: string; workDir: string; reportedOutputDir: string }
+  files: { extensions: string[] }
+  languages: { keep: string[]; keepAllIfNoMatch: boolean }
+  video: {
+    preset: string
+    qp: number
+    container: string
+    dolbyVision: string
+    hevcSource: string
+    hevcReencodeAboveMbps: number
+  }
+  stereo: {
+    enabled: boolean
+    bitrateK: number
+    title: string
+    makeDefault: boolean
+    placeFirst: boolean
+    skipIfEnglishExists: boolean
+    downmix: string
+  }
+  progress: { downloadShare: number }
+  queue: { concurrency: number; remuxConcurrency: number; failurePolicy: string }
+  verify: { fullDecode: string }
+}
+
+export interface TranscodeView {
+  settings: Transcode
+  defaults: Transcode
+}
+
+export interface DirInfo {
+  path: string
+  exists: boolean
+  isDir: boolean
+  writable: boolean
+  freeBytes: number
+  error?: string
+}
+
+export interface PathsReport {
+  mappings: { client: string; app: string; info: DirInfo }[]
+  samples: { name: string; clientPath: string; appPath: string; mapped: boolean; exists: boolean; error?: string }[]
+  samplesNote?: string
+  output: DirInfo
+  work: DirInfo
+  publishMode: 'rename' | 'copy' | 'unknown'
+  publishNote: string
+  reportedOutput: string
+}
