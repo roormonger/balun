@@ -64,7 +64,7 @@ func qbitView(m map[string]any) map[string]any { return m["qbit"].(map[string]an
 
 func TestReadEndpointsWorkUnconfigured(t *testing.T) {
 	srv, _, _ := setup(t)
-	for _, p := range []string{"/api/jobs", "/api/clients", "/api/requests", "/api/health", "/api/transcode"} {
+	for _, p := range []string{"/api/jobs", "/api/clients", "/api/requests", "/api/health", "/api/profiles"} {
 		code, _ := call(t, "GET", srv.URL+p, nil)
 		if code != 200 {
 			t.Fatalf("%s: %d", p, code)
@@ -88,7 +88,7 @@ func TestSPAFallbackWhenNotBuilt(t *testing.T) {
 	}
 }
 
-func TestSetupFlowPicksCategoryFromRealList(t *testing.T) {
+func TestSetupFlow(t *testing.T) {
 	srv, cfg, fake := setup(t)
 	api := srv.URL + "/api"
 
@@ -109,27 +109,14 @@ func TestSetupFlowPicksCategoryFromRealList(t *testing.T) {
 	if code != 200 || cfg.Get().Qbit.URL != fake.URL || cfg.Get().Qbit.Password != "secret" {
 		t.Fatalf("save: %d %+v", code, cfg.Get().Qbit)
 	}
-	if q := qbitView(out); q["connected"] != true || len(q["categories"].([]any)) != 2 {
+	if q := qbitView(out); q["connected"] != true {
 		t.Fatalf("view after save: %v", q)
 	}
 
-	// a category that does not exist in qBittorrent must be refused
-	if code, _ = call(t, "PUT", api+"/clients/category", map[string]string{"category": "typo"}); code != 400 || cfg.Get().Qbit.Category != "" {
-		t.Fatalf("accepted a category not in qBittorrent (code %d)", code)
-	}
-	if code, _ = call(t, "PUT", api+"/clients/category", map[string]string{"category": "holyarrs"}); code != 200 || cfg.Get().Qbit.Category != "holyarrs" {
-		t.Fatalf("valid category not saved (code %d)", code)
-	}
-
-	// re-saving with a blank password and the same URL keeps the password and the category
+	// re-saving with a blank password and the same URL keeps the password
 	call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": ""})
-	if cfg.Get().Qbit.Password != "secret" || cfg.Get().Qbit.Category != "holyarrs" {
-		t.Fatalf("blank password or unchanged URL wiped state: %+v", cfg.Get().Qbit)
-	}
-
-	call(t, "POST", api+"/clients/category", map[string]string{"name": "brandnew"})
-	if cfg.Get().Qbit.Category != "brandnew" || !fake.HasCategory("brandnew") {
-		t.Fatal("create did not create and select the category")
+	if cfg.Get().Qbit.Password != "secret" {
+		t.Fatalf("blank password wiped state: %+v", cfg.Get().Qbit)
 	}
 
 	if code, _ = call(t, "PUT", api+"/clients/emulated", map[string]string{"username": "holy", "password": ""}); code != 400 {
@@ -149,22 +136,27 @@ func TestSetupFlowPicksCategoryFromRealList(t *testing.T) {
 		}
 	}
 	_, out = call(t, "GET", api+"/clients", nil)
-	if out["setupDone"] != true {
-		t.Fatalf("expected setupDone: %v", out)
+	if out["setupDone"] != false {
+		t.Fatalf("setup is not done without a profile: %v", out)
 	}
 
-	cfg.Update(func(s *config.Settings) { s.Qbit.Category = "holyarrs" })
+	// still no profile: nothing is tracked or listed
+	_, out = call(t, "GET", api+"/jobs", nil)
+	if len(out["jobs"].([]any)) != 0 || out["configured"] != true || out["profiles"] != float64(0) {
+		t.Fatalf("no profile should list nothing: %v", out["_raw"])
+	}
+
+	// a profile on category holyarrs lists exactly that category's jobs, tagged with the profile
+	if _, err := cfg.SaveProfile(newProfile("Movies", "holyarrs", "/transcoded/movies")); err != nil {
+		t.Fatal(err)
+	}
+	if _, out = call(t, "GET", api+"/clients", nil); out["setupDone"] != true {
+		t.Fatalf("expected setupDone with a profile: %v", out)
+	}
 	_, out = call(t, "GET", api+"/jobs", nil)
 	ts := out["jobs"].([]any)
-	if len(ts) != 1 || ts[0].(map[string]any)["name"] != "Movie.2024.1080p" {
-		t.Fatalf("only the chosen category (exactly) should be listed: %v", out["_raw"])
-	}
-
-	// with no category chosen, nothing is tracked or listed
-	cfg.Update(func(s *config.Settings) { s.Qbit.Category = "" })
-	_, out = call(t, "GET", api+"/jobs", nil)
-	if len(out["jobs"].([]any)) != 0 || out["configured"] != true {
-		t.Fatalf("no category selected should list nothing: %v", out["_raw"])
+	if len(ts) != 1 || ts[0].(map[string]any)["name"] != "Movie.2024.1080p" || ts[0].(map[string]any)["profile"] != "Movies" {
+		t.Fatalf("only the profile's category (exactly) should be listed: %v", out["_raw"])
 	}
 }
 
@@ -183,56 +175,115 @@ func TestCrossOriginWriteRefused(t *testing.T) {
 	}
 }
 
-func TestTranscodeSettings(t *testing.T) {
-	srv, cfg, _ := setup(t)
-	url := srv.URL + "/api/transcode"
+func newProfile(name, category, out string) config.Profile {
+	p := config.DefaultProfile()
+	p.Name, p.Category, p.Paths.OutputDir = name, category, out
+	return p
+}
 
-	code, out := call(t, "GET", url, nil)
-	if code != 200 {
-		t.Fatalf("get: %d", code)
+func TestProfilesAPI(t *testing.T) {
+	srv, cfg, fake := setup(t)
+	api := srv.URL + "/api"
+
+	// before qBittorrent is connected, a category cannot be chosen
+	code, out := call(t, "GET", api+"/profiles", nil)
+	if code != 200 || out["connected"] != false || out["categoriesError"] == nil {
+		t.Fatalf("unconnected view: %d %v", code, out["_raw"])
 	}
-	settings := out["settings"].(map[string]any)
-	if v := settings["video"].(map[string]any); v["qp"] != float64(22) || v["preset"] != "p5" {
-		t.Fatalf("defaults wrong: %v", v)
-	}
-	if out["defaults"] == nil {
-		t.Fatal("defaults missing")
+	if code, _ = call(t, "POST", api+"/profiles", newProfile("Movies", "holyarrs", "/o/m")); code != 400 {
+		t.Fatalf("a profile without a connected client must be refused, got %d", code)
 	}
 
-	// save a modified copy (extensions with dots / upper case get normalised)
-	cur := cfg.Transcode()
-	cur.Video.QP = 24
-	cur.Files.Extensions = []string{".MKV", " mp4 ", "mp4"}
-	cur.Languages.Keep = []string{"ENG", "jpn", "und"}
-	code, out = call(t, "PUT", url, cur)
-	if code != 200 {
-		t.Fatalf("put: %d %v", code, out["error"])
+	call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
+	_, out = call(t, "GET", api+"/profiles", nil)
+	if out["connected"] != true || len(out["categories"].([]any)) != 2 {
+		t.Fatalf("connected view: %v", out["_raw"])
 	}
-	got := cfg.Transcode()
-	if got.Video.QP != 24 || len(got.Files.Extensions) != 2 || got.Files.Extensions[0] != "mkv" || got.Languages.Keep[0] != "eng" {
-		t.Fatalf("not saved/normalised: %+v", got)
+	if d := out["defaultProfile"].(map[string]any)["video"].(map[string]any); d["qp"] != float64(22) || d["preset"] != "p5" {
+		t.Fatalf("defaults wrong: %v", d)
+	}
+
+	// a category that does not exist in qBittorrent is refused; a real one is accepted
+	if code, _ = call(t, "POST", api+"/profiles", newProfile("Movies", "typo", "/o/m")); code != 400 || len(cfg.Profiles()) != 0 {
+		t.Fatalf("accepted a category that is not in qBittorrent (code %d)", code)
+	}
+	p := newProfile("Movies", "holyarrs", "/o/m")
+	p.Files.Extensions = []string{".MKV", " mp4 ", "mp4"} // normalised on save
+	code, out = call(t, "POST", api+"/profiles", p)
+	if code != 200 || len(cfg.Profiles()) != 1 {
+		t.Fatalf("add: %d %v", code, out["error"])
+	}
+	saved := cfg.Profiles()[0]
+	if saved.ID == "" || len(saved.Files.Extensions) != 2 || saved.Files.Extensions[0] != "mkv" {
+		t.Fatalf("not saved/normalised: %+v", saved)
+	}
+
+	// one category, one profile
+	if code, out = call(t, "POST", api+"/profiles", newProfile("Again", "holyarrs", "/o/x")); code != 400 || !strings.Contains(out["error"].(string), "Movies") {
+		t.Fatalf("duplicate category: %d %v", code, out["error"])
+	}
+
+	// edit
+	saved.Video.QP = 24
+	if code, out = call(t, "PUT", api+"/profiles/"+saved.ID, saved); code != 200 || cfg.Profiles()[0].Video.QP != 24 {
+		t.Fatalf("edit: %d %v", code, out["error"])
+	}
+	if code, _ = call(t, "PUT", api+"/profiles/nope", saved); code != 404 {
+		t.Fatalf("editing a missing profile: %d", code)
 	}
 
 	// invalid values are refused with a message, and nothing changes
-	bad := []func(*config.Transcode){
-		func(c *config.Transcode) { c.Video.QP = 99 },
-		func(c *config.Transcode) { c.Video.Preset = "fast" },
-		func(c *config.Transcode) { c.Languages.Keep = []string{"english"} },
-		func(c *config.Transcode) { c.Files.Extensions = []string{} },
-		func(c *config.Transcode) { c.Queue.Concurrency = 0 },
-		func(c *config.Transcode) { c.Progress.DownloadShare = 1.2 },
-		func(c *config.Transcode) { c.Paths.WorkDir = c.Paths.OutputDir },
-		func(c *config.Transcode) { c.Queue.FailurePolicy = "yolo" },
+	bad := []func(*config.Profile){
+		func(c *config.Profile) { c.Video.QP = 99 },
+		func(c *config.Profile) { c.Video.Preset = "fast" },
+		func(c *config.Profile) { c.Languages.Keep = []string{"english"} },
+		func(c *config.Profile) { c.Files.Extensions = []string{} },
+		func(c *config.Profile) { c.Name = "" },
+		func(c *config.Profile) { c.Paths.OutputDir = "relative" },
+		func(c *config.Profile) { c.Paths.OutputDir = cfg.Engine().WorkDir },
 	}
 	for i, mutate := range bad {
-		c := cfg.Transcode()
+		c := cfg.Profiles()[0]
 		mutate(&c)
-		code, out := call(t, "PUT", url, c)
+		code, out := call(t, "PUT", api+"/profiles/"+c.ID, c)
 		if code != 400 || out["error"] == nil || out["error"] == "" {
 			t.Fatalf("case %d: expected 400 with a message, got %d %v", i, code, out)
 		}
 	}
-	if cfg.Transcode().Video.QP != 24 {
-		t.Fatal("a rejected save changed the stored settings")
+	if cfg.Profiles()[0].Video.QP != 24 {
+		t.Fatal("a rejected save changed the stored profile")
+	}
+
+	// shared settings
+	e := cfg.Engine()
+	e.Queue.Concurrency = 3
+	if code, _ = call(t, "PUT", api+"/engine", e); code != 200 || cfg.Engine().Queue.Concurrency != 3 {
+		t.Fatalf("engine save: %d", code)
+	}
+	e.Queue.Concurrency = 0
+	if code, _ = call(t, "PUT", api+"/engine", e); code != 400 {
+		t.Fatalf("bad engine accepted: %d", code)
+	}
+
+	// creating a category only creates it (nothing is assigned)
+	if code, _ = call(t, "POST", api+"/categories", map[string]string{"name": "brandnew"}); code != 200 || !fake.HasCategory("brandnew") {
+		t.Fatalf("create category: %d", code)
+	}
+	if len(cfg.Profiles()) != 1 {
+		t.Fatal("creating a category must not create a profile")
+	}
+
+	// health reports a profile whose category vanished from qBittorrent
+	_, out = call(t, "GET", api+"/health", nil)
+	if !strings.Contains(out["_raw"].(string), "Profile “Movies”") {
+		t.Fatalf("health lacks the profile row: %v", out["_raw"])
+	}
+
+	// delete
+	if code, _ = call(t, "DELETE", api+"/profiles/"+saved.ID, nil); code != 200 || len(cfg.Profiles()) != 0 {
+		t.Fatalf("delete: %d", code)
+	}
+	if code, _ = call(t, "DELETE", api+"/profiles/"+saved.ID, nil); code != 404 {
+		t.Fatalf("deleting twice: %d", code)
 	}
 }

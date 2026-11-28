@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Label, ListBox, Select, Spinner, TextField, toast } from '@heroui/react'
+import { Alert, Button, Card, Input, Label, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
 import { api, errMsg, type ClientsView, type PathRule, type PathsReport } from '../api'
 import { MappingResult } from '../components/PathChecks'
@@ -15,7 +15,6 @@ function ClientsForm({ view, onView }: { view: ClientsView; onView: (v: ClientsV
   const [url, setUrl] = useState(view.qbit.url)
   const [user, setUser] = useState(view.qbit.username)
   const [pass, setPass] = useState('')
-  const [newCat, setNewCat] = useState('')
   const [euser, setEuser] = useState(view.emulated.username)
   const [epass, setEpass] = useState('')
   const [busy, setBusy] = useState('')
@@ -66,7 +65,7 @@ function ClientsForm({ view, onView }: { view: ClientsView; onView: (v: ClientsV
             <Button
               isPending={busy === 'save'}
               onPress={() =>
-                run('save', 'Saved. Now pick the category HolyArrs uses.', () =>
+                run('save', 'Saved.', () =>
                   api<ClientsView>('PUT', '/clients/qbit', { url, username: user, password: pass }).then((v) => {
                     setPass('')
                     return v
@@ -95,93 +94,9 @@ function ClientsForm({ view, onView }: { view: ClientsView; onView: (v: ClientsV
         </Card.Content>
       </Card>
 
-      {!q.connected && (
-        <Card className="opacity-60">
-          <Card.Header>
-            <Card.Title>2. Category HolyArrs uses</Card.Title>
-            <Card.Description>Connect and save qBittorrent above first, then pick the category here.</Card.Description>
-          </Card.Header>
-        </Card>
-      )}
-
-      {q.connected && (
-        <Card>
-          <Card.Header>
-            <Card.Title>2. Category HolyArrs uses</Card.Title>
-            <Card.Description>
-              Only downloads in this category are tracked and (later) transcoded. Everything else passes through untouched.
-            </Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3">
-            {q.categoryError && <p className="text-sm text-danger">{q.categoryError}</p>}
-            {q.categoryMissing && (
-              <Alert status="danger">
-                <Alert.Indicator />
-                <Alert.Content>
-                  <Alert.Description>
-                    The selected category “{q.category}” no longer exists in qBittorrent. Pick again.
-                  </Alert.Description>
-                </Alert.Content>
-              </Alert>
-            )}
-            {q.categories.length > 0 ? (
-              <Select
-                className="max-w-xs"
-                variant="secondary"
-                placeholder="Choose a category…"
-                value={q.category && !q.categoryMissing ? q.category : null}
-                onChange={(key) =>
-                  run('cat', `Category set to “${String(key)}”. Use the same one on HolyArrs's downloader.`, () =>
-                    api<ClientsView>('PUT', '/clients/category', { category: String(key) }),
-                  )
-                }
-              >
-                <Label>Category</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {q.categories.map((c) => (
-                      <ListBox.Item key={c} id={c} textValue={c}>
-                        {c}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-            ) : (
-              <p className="text-sm text-muted">qBittorrent has no categories yet. Create one below.</p>
-            )}
-            <div className="flex items-end gap-2">
-              <TextField className="max-w-xs flex-1" value={newCat} onChange={setNewCat}>
-                <Label>Or create a new category in qBittorrent</Label>
-                <Input variant="secondary" placeholder="holyarrs" />
-              </TextField>
-              <Button
-                variant="secondary"
-                isPending={busy === 'create'}
-                onPress={() =>
-                  run('create', `Created and selected “${newCat.trim()}”.`, () =>
-                    api<ClientsView>('POST', '/clients/category', { name: newCat }).then((v) => {
-                      setNewCat('')
-                      return v
-                    }),
-                  )
-                }
-              >
-                Create and use
-              </Button>
-            </div>
-          </Card.Content>
-        </Card>
-      )}
-
       <Card>
         <Card.Header>
-          <Card.Title>3. Folder mapping</Card.Title>
+          <Card.Title>2. Folder mapping</Card.Title>
           <Card.Description>
             qBittorrent and this app may mount the same folder at different paths. Each row says: what qBittorrent calls a folder,
             and what this app calls it. With no rows, the paths qBittorrent reports are used as they are.
@@ -245,9 +160,9 @@ function ClientsForm({ view, onView }: { view: ClientsView; onView: (v: ClientsV
 
       <Card>
         <Card.Header>
-          <Card.Title>4. What HolyArrs connects to</Card.Title>
+          <Card.Title>3. What HolyArrs connects to</Card.Title>
           <Card.Description>
-            Add a qBittorrent downloader in HolyArrs pointing at this app, with the same category chosen above, and remove its
+            Add a qBittorrent downloader in HolyArrs pointing at this app, using the category of one of your profiles, and remove its
             direct connection to the real qBittorrent.
           </Card.Description>
         </Card.Header>
@@ -298,7 +213,7 @@ function ClientsForm({ view, onView }: { view: ClientsView; onView: (v: ClientsV
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Title>Setup incomplete</Alert.Title>
-            <Alert.Description>Connect qBittorrent, pick a category and set the HolyArrs credentials.</Alert.Description>
+            <Alert.Description>Connect qBittorrent, add a profile and set the HolyArrs credentials.</Alert.Description>
           </Alert.Content>
         </Alert>
       )}

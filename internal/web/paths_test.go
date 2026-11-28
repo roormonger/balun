@@ -14,17 +14,20 @@ func TestPathMappingAndCheck(t *testing.T) {
 
 	// real client setup, so the check can use its jobs as samples
 	call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
-	call(t, "PUT", api+"/clients/category", map[string]string{"category": "holyarrs"})
 
 	// the "downloads" mount as this app sees it, containing the job's folder
 	dl := filepath.Join(root, "downloads")
 	os.MkdirAll(filepath.Join(dl, "Movie.2024.1080p"), 0o755)
 	out, work := filepath.Join(root, "out"), filepath.Join(root, "work")
-	tc := cfg.Transcode()
-	tc.Paths.OutputDir, tc.Paths.WorkDir = filepath.ToSlash(out), filepath.ToSlash(work)
-	if err := cfg.SetTranscode(tc); err != nil {
+	eng := cfg.Engine()
+	eng.WorkDir = filepath.ToSlash(work)
+	if err := cfg.SetEngine(eng); err != nil {
 		t.Skipf("temp dir is not an absolute path on this OS: %v", err)
 	}
+	if _, err := cfg.SaveProfile(newProfile("Movies", "holyarrs", filepath.ToSlash(out))); err != nil {
+		t.Fatal(err)
+	}
+	prof := func(rep map[string]any) map[string]any { return rep["profiles"].([]any)[0].(map[string]any) }
 
 	// bad mapping rows are refused and not saved
 	if code, _ := call(t, "PUT", api+"/clients/pathmap", map[string]any{"rules": []map[string]string{{"client": "relative", "app": "/x"}}}); code != 400 {
@@ -33,7 +36,7 @@ func TestPathMappingAndCheck(t *testing.T) {
 
 	// without a mapping the sample is not found, and the message says why
 	_, rep := call(t, "POST", api+"/paths/check", nil)
-	s0 := rep["samples"].([]any)[0].(map[string]any)
+	s0 := prof(rep)["samples"].([]any)[0].(map[string]any)
 	if s0["exists"] != false || !strings.Contains(s0["error"].(string), "no mapping rule matched") {
 		t.Fatalf("unmapped sample: %v", s0)
 	}
@@ -47,13 +50,13 @@ func TestPathMappingAndCheck(t *testing.T) {
 		t.Fatalf("mapping not normalised: %q", got)
 	}
 	_, rep = call(t, "POST", api+"/paths/check", nil)
-	s0 = rep["samples"].([]any)[0].(map[string]any)
+	s0 = prof(rep)["samples"].([]any)[0].(map[string]any)
 	if s0["exists"] != true || s0["mapped"] != true {
 		t.Fatalf("mapped sample should resolve: %v", s0)
 	}
 
 	// output/work folders do not exist yet: reported, not created
-	if rep["output"].(map[string]any)["exists"] != false {
+	if prof(rep)["output"].(map[string]any)["exists"] != false {
 		t.Fatalf("check must not create folders by default: %v", rep["output"])
 	}
 	if _, err := os.Stat(out); err == nil {
@@ -61,8 +64,8 @@ func TestPathMappingAndCheck(t *testing.T) {
 	}
 	// on request they are created, proven writable, and the publish mode is decided
 	_, rep = call(t, "POST", api+"/paths/check", map[string]bool{"create": true})
-	o, wk := rep["output"].(map[string]any), rep["work"].(map[string]any)
-	if o["writable"] != true || wk["writable"] != true || rep["publishMode"] != "rename" {
+	o, wk := prof(rep)["output"].(map[string]any), rep["work"].(map[string]any)
+	if o["writable"] != true || wk["writable"] != true || prof(rep)["publishMode"] != "rename" {
 		t.Fatalf("after create: %v", rep)
 	}
 }

@@ -1,13 +1,14 @@
 import { NavLink, Route, Routes } from 'react-router'
 import Clients from './pages/Clients'
 import Jobs from './pages/Jobs'
-import TranscodeSettings from './pages/TranscodeSettings'
+import ProfileEditor from './pages/ProfileEditor'
+import Profiles from './pages/Profiles'
 import Health from './pages/Health'
 import RequestLog from './pages/RequestLog'
 
 const links = [
   { to: '/', label: 'Jobs', end: true },
-  { to: '/transcode', label: 'Transcode' },
+  { to: '/profiles', label: 'Profiles' },
   { to: '/clients', label: 'Download clients' },
   { to: '/log', label: 'Request log' },
   { to: '/health', label: 'Health' },
@@ -39,7 +40,8 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-5 py-6">
         <Routes>
           <Route path="/" element={<Jobs />} />
-          <Route path="/transcode" element={<TranscodeSettings />} />
+          <Route path="/profiles" element={<Profiles />} />
+          <Route path="/profiles/:id" element={<ProfileEditor />} />
           <Route path="/clients" element={<Clients />} />
           <Route path="/log" element={<RequestLog />} />
           <Route path="/health" element={<Health />} />

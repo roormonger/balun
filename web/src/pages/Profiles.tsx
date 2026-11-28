@@ -1,0 +1,206 @@
+import { Button, Card, Chip, Description, Input, Label, Spinner, TextField, toast } from '@heroui/react'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { api, errMsg, type Engine, type PathsReport, type Profile, type ProfilesView } from '../api'
+import { Num, Pick, Section } from '../components/Form'
+import { FoldersResult } from '../components/PathChecks'
+import { usePoll } from '../usePoll'
+import { ErrorAlert } from './Jobs'
+
+export default function Profiles() {
+  const { data, error, setData } = usePoll<ProfilesView>('/profiles')
+  const navigate = useNavigate()
+  const [confirming, setConfirming] = useState('')
+  const [busy, setBusy] = useState('')
+
+  if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
+
+  async function remove(p: Profile) {
+    setBusy(p.id)
+    try {
+      setData(await api<ProfilesView>('DELETE', `/profiles/${p.id}`))
+      toast.success(`Profile “${p.name}” deleted. Downloads in “${p.category}” are no longer processed.`)
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+      setConfirming('')
+    }
+  }
+
+  return (
+    <div className="flex max-w-2xl flex-col gap-5">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold">Profiles</h1>
+          <p className="text-sm text-muted">
+            A profile is a set of transcode settings tied to one download category. A job is processed with the profile of the category it
+            was downloaded with. Nothing uses the settings until the transcode pipeline is built.
+          </p>
+        </div>
+        <Button onPress={() => navigate('/profiles/new')}>Add profile</Button>
+      </div>
+
+      {data.profiles.length === 0 && (
+        <Card>
+          <Card.Header>
+            <Card.Title>No profiles yet</Card.Title>
+            <Card.Description>
+              Add a profile to choose which category gets transcoded and how.
+              {!data.connected && (
+                <>
+                  {' '}
+                  Connect qBittorrent first under{' '}
+                  <Link className="text-accent underline" to="/clients">
+                    Download clients
+                  </Link>
+                  , so the category can be picked from its list.
+                </>
+              )}
+            </Card.Description>
+          </Card.Header>
+        </Card>
+      )}
+
+      {data.profiles.map((p) => {
+        const missing = data.connected && !data.categories.includes(p.category)
+        return (
+          <Card key={p.id}>
+            <Card.Header>
+              <div className="flex flex-wrap items-center gap-2">
+                <Card.Title>{p.name}</Card.Title>
+                <Chip size="sm">category: {p.category}</Chip>
+                {missing && (
+                  <Chip size="sm" color="danger">
+                    category missing in qBittorrent
+                  </Chip>
+                )}
+              </div>
+              <Card.Description>{summary(p)}</Card.Description>
+            </Card.Header>
+            <Card.Footer className="flex gap-2">
+              <Button variant="secondary" onPress={() => navigate(`/profiles/${p.id}`)}>
+                Edit
+              </Button>
+              {confirming === p.id ? (
+                <>
+                  <Button variant="danger" isPending={busy === p.id} onPress={() => remove(p)}>
+                    Yes, delete
+                  </Button>
+                  <Button variant="ghost" isDisabled={busy === p.id} onPress={() => setConfirming('')}>
+                    Keep it
+                  </Button>
+                </>
+              ) : (
+                <Button variant="ghost" onPress={() => setConfirming(p.id)}>
+                  Delete
+                </Button>
+              )}
+            </Card.Footer>
+          </Card>
+        )
+      })}
+
+      <SharedSettings key={JSON.stringify(data.engine)} view={data} onView={setData} />
+    </div>
+  )
+}
+
+function summary(p: Profile): string {
+  const parts = [`QP ${p.video.qp}, preset ${p.video.preset}`]
+  parts.push(p.stereo.enabled ? `stereo AAC ${p.stereo.bitrateK}k` : 'no stereo track')
+  parts.push(`languages ${p.languages.keep.join(', ')}`)
+  parts.push(`output ${p.paths.outputDir}`)
+  return parts.join(' · ')
+}
+
+function SharedSettings({ view, onView }: { view: ProfilesView; onView: (v: ProfilesView) => void }) {
+  const [e, setE] = useState<Engine>(() => structuredClone(view.engine))
+  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState<PathsReport | null>(null)
+  const [checking, setChecking] = useState(false)
+
+  const edit = (fn: (c: Engine) => void) =>
+    setE((prev) => {
+      const next = structuredClone(prev)
+      fn(next)
+      return next
+    })
+  const dirty = JSON.stringify(e) !== JSON.stringify(view.engine)
+
+  async function save() {
+    setBusy(true)
+    try {
+      const v = await api<ProfilesView>('PUT', '/engine', e)
+      setReport(null)
+      onView(v)
+      toast.success('Shared settings saved.')
+    } catch (err) {
+      toast.danger(errMsg(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function check(create: boolean) {
+    setChecking(true)
+    try {
+      setReport(await api<PathsReport>('POST', '/paths/check', { create }))
+    } catch (err) {
+      toast.danger(errMsg(err))
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const foldersMissing = report && (!report.work.exists || report.profiles.some((p) => !p.output.exists))
+
+  return (
+    <Section title="Shared settings" description="These apply to every profile: there is one GPU, one scratch folder and one queue.">
+      <TextField value={e.workDir} onChange={(v) => edit((c) => (c.workDir = v))}>
+        <Label>Working folder</Label>
+        <Input variant="secondary" placeholder="/work" />
+        <Description>
+          Scratch space while ffmpeg runs; a fast separate drive is ideal. Inside a profile's output folder, publishing is an instant rename; on
+          another drive, each finished file is copied across first.
+        </Description>
+      </TextField>
+      <div className="flex flex-wrap gap-4">
+        <Num label="Encodes at once" hint="Two is a good start for one GPU." min={1} max={8} value={e.queue.concurrency} onChange={(v) => edit((c) => (c.queue.concurrency = v))} />
+        <Num label="Remuxes at once" hint="Fast copy jobs; no GPU slot." min={1} max={8} value={e.queue.remuxConcurrency} onChange={(v) => edit((c) => (c.queue.remuxConcurrency = v))} />
+      </div>
+      <Pick
+        label="If a transcode fails"
+        value={e.queue.failurePolicy}
+        options={[
+          { id: 'fail_open', label: 'Import the original file anyway (recommended)' },
+          { id: 'fail_closed', label: 'Hold the job and show an error' },
+        ]}
+        onChange={(v) => edit((c) => (c.queue.failurePolicy = v))}
+      />
+      <Num
+        label="Progress bar split (% for the real download)"
+        hint="HolyArrs sees the download fill this much, then the encode fills the rest."
+        min={50}
+        max={98}
+        value={Math.round(e.progress.downloadShare * 100)}
+        onChange={(v) => edit((c) => (c.progress.downloadShare = v / 100))}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button isPending={busy} isDisabled={!dirty} onPress={save}>
+          Save shared settings
+        </Button>
+        <Button variant="secondary" isPending={checking} isDisabled={dirty || view.profiles.length === 0} onPress={() => check(false)}>
+          Check folders
+        </Button>
+        {foldersMissing && (
+          <Button variant="secondary" isPending={checking} isDisabled={dirty} onPress={() => check(true)}>
+            Create missing folders
+          </Button>
+        )}
+        {dirty && <span className="text-sm text-muted">Save your changes before checking.</span>}
+      </div>
+      {report && !dirty && <FoldersResult report={report} />}
+    </Section>
+  )
+}

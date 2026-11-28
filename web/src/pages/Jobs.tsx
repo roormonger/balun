@@ -3,15 +3,15 @@ import { Link } from 'react-router'
 import { formatBytes, type JobsResponse } from '../api'
 import { usePoll } from '../usePoll'
 
-function Setup({ title, text }: { title: string; text: string }) {
+function Setup({ title, text, to, link }: { title: string; text: string; to: string; link: string }) {
   return (
     <Card>
       <Card.Header>
         <Card.Title>{title}</Card.Title>
         <Card.Description>
           {text}{' '}
-          <Link className="text-accent underline" to="/clients">
-            Go to Download clients
+          <Link className="text-accent underline" to={to}>
+            {link}
           </Link>
           .
         </Card.Description>
@@ -27,10 +27,10 @@ export default function Jobs() {
     return error ? <ErrorAlert text={error} /> : <Spinner />
   }
   if (!data.configured) {
-    return <Setup title="No download client connected yet" text="Connect your real qBittorrent first." />
+    return <Setup title="No download client connected yet" text="Connect your real qBittorrent first." to="/clients" link="Go to Download clients" />
   }
-  if (!data.category) {
-    return <Setup title="No category selected yet" text="Pick the category HolyArrs uses so we know which downloads to watch." />
+  if (data.profiles === 0) {
+    return <Setup title="No profiles yet" text="Add a profile to choose which category to watch and transcode." to="/profiles" link="Go to Profiles" />
   }
 
   return (
@@ -38,16 +38,16 @@ export default function Jobs() {
       <div>
         <h1 className="text-xl font-semibold">Jobs</h1>
         <p className="text-sm text-muted">
-          Watching the category <code className="rounded bg-default px-1.5 py-0.5">{data.category}</code>. Anything else in qBittorrent is
-          ignored.
+          Watching the categories of your {data.profiles} profile{data.profiles === 1 ? '' : 's'}. Anything else in qBittorrent is ignored.
         </p>
       </div>
       {data.error && <ErrorAlert text={`Could not read qBittorrent: ${data.error}`} />}
       <Table>
         <Table.ScrollContainer>
-          <Table.Content aria-label="Jobs" className="min-w-[640px]">
+          <Table.Content aria-label="Jobs" className="min-w-[720px]">
             <Table.Header>
               <Table.Column isRowHeader>Name</Table.Column>
+              <Table.Column>Profile</Table.Column>
               <Table.Column>State</Table.Column>
               <Table.Column>Progress</Table.Column>
               <Table.Column>Size</Table.Column>
@@ -56,6 +56,7 @@ export default function Jobs() {
               {data.jobs.map((t) => (
                 <Table.Row key={t.hash} id={t.hash}>
                   <Table.Cell className="break-all">{t.name}</Table.Cell>
+                  <Table.Cell>{t.profile}</Table.Cell>
                   <Table.Cell>{t.state}</Table.Cell>
                   <Table.Cell>
                     <ProgressBar aria-label={`${t.name} progress`} className="w-36" size="sm" value={t.progress * 100}>

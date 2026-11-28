@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -9,95 +11,122 @@ import (
 	"holytranscode/internal/pathmap"
 )
 
-const transcodeSection = "transcode"
+const (
+	profilesSection = "profiles"
+	engineSection   = "engine"
+	// legacySection held the single global policy before profiles existed.
+	legacySection = "transcode"
+)
 
-// Transcode is the single global transcoding policy (see SPEC.md section 3).
-// Phase 1 only stores and validates it; the pipeline reads it in a later phase.
-type Transcode struct {
+// ErrNotFound is returned when a profile id does not exist.
+var ErrNotFound = errors.New("that profile no longer exists")
+
+// Files says which files in a job are processed.
+type Files struct {
+	// Extensions are lowercase, without the dot.
+	Extensions []string `json:"extensions"`
+}
+
+// Languages says which audio and subtitle tracks stay.
+type Languages struct {
+	// Keep lists ISO 639-2 codes (eng, und, ...) of audio/subtitle tracks to keep.
+	Keep             []string `json:"keep"`
+	KeepAllIfNoMatch bool     `json:"keepAllIfNoMatch"`
+}
+
+// Video is the video policy.
+type Video struct {
+	Preset                string `json:"preset"`    // NVENC preset p1..p7
+	QP                    int    `json:"qp"`        // constant QP, lower = better quality
+	Container             string `json:"container"` // mkv
+	DolbyVision           string `json:"dolbyVision"`
+	HEVCSource            string `json:"hevcSource"` // copy | skip
+	HEVCReencodeAboveMbps int    `json:"hevcReencodeAboveMbps"`
+}
+
+// Stereo is the extra stereo audio track.
+type Stereo struct {
+	Enabled            bool   `json:"enabled"`
+	BitrateK           int    `json:"bitrateK"`
+	Title              string `json:"title"`
+	MakeDefault        bool   `json:"makeDefault"`
+	PlaceFirst         bool   `json:"placeFirst"`
+	SkipIfEnglishExist bool   `json:"skipIfEnglishExists"`
+	Downmix            string `json:"downmix"` // dialogue_boost | plain
+}
+
+// Verify is how a finished file is checked.
+type Verify struct {
+	FullDecode string `json:"fullDecode"` // full | sample | off
+}
+
+// Profile is one transcode policy, linked to one download category. A job gets the
+// policy of the profile whose category it was downloaded with (see SPEC.md section 3).
+type Profile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Category is the real client's category this profile applies to. It is chosen from
+	// the client's own list in the GUI, never typed. No two profiles share one.
+	Category string `json:"category"`
+
 	Paths struct {
-		// OutputDir holds finished transcodes (mounted into HolyArrs as well).
+		// OutputDir holds this profile's finished transcodes (mounted into HolyArrs as well).
 		OutputDir string `json:"outputDir"`
-		// WorkDir is scratch space while ffmpeg runs. It can be on a separate drive.
-		WorkDir string `json:"workDir"`
 		// ReportedOutputDir is the output folder as HolyArrs sees it. Empty means HolyArrs
 		// mounts it at the same path as this app.
 		ReportedOutputDir string `json:"reportedOutputDir"`
 	} `json:"paths"`
 
-	Files struct {
-		// Extensions are lowercase, without the dot.
-		Extensions []string `json:"extensions"`
-	} `json:"files"`
+	Files     Files     `json:"files"`
+	Languages Languages `json:"languages"`
+	Video     Video     `json:"video"`
+	Stereo    Stereo    `json:"stereo"`
+	Verify    Verify    `json:"verify"`
+}
 
-	Languages struct {
-		// Keep lists ISO 639-2 codes (eng, und, ...) of audio/subtitle tracks to keep.
-		Keep             []string `json:"keep"`
-		KeepAllIfNoMatch bool     `json:"keepAllIfNoMatch"`
-	} `json:"languages"`
+// Queue limits how much work runs at once. It is shared by all profiles because there is one GPU.
+type Queue struct {
+	Concurrency      int    `json:"concurrency"`
+	RemuxConcurrency int    `json:"remuxConcurrency"`
+	FailurePolicy    string `json:"failurePolicy"` // fail_open | fail_closed
+}
 
-	Video struct {
-		Preset                string `json:"preset"`    // NVENC preset p1..p7
-		QP                    int    `json:"qp"`        // constant QP, lower = better quality
-		Container             string `json:"container"` // mkv
-		DolbyVision           string `json:"dolbyVision"`
-		HEVCSource            string `json:"hevcSource"` // copy | skip
-		HEVCReencodeAboveMbps int    `json:"hevcReencodeAboveMbps"`
-	} `json:"video"`
-
-	Stereo struct {
-		Enabled            bool   `json:"enabled"`
-		BitrateK           int    `json:"bitrateK"`
-		Title              string `json:"title"`
-		MakeDefault        bool   `json:"makeDefault"`
-		PlaceFirst         bool   `json:"placeFirst"`
-		SkipIfEnglishExist bool   `json:"skipIfEnglishExists"`
-		Downmix            string `json:"downmix"` // dialogue_boost | plain
-	} `json:"stereo"`
-
+// Engine is the part of the policy shared by every profile.
+type Engine struct {
+	// WorkDir is scratch space while ffmpeg runs. It can be on a separate drive.
+	WorkDir  string `json:"workDir"`
 	Progress struct {
 		// DownloadShare is the part of the progress bar (0..1) the real download fills;
 		// the encode fills the rest.
 		DownloadShare float64 `json:"downloadShare"`
 	} `json:"progress"`
-
-	Queue struct {
-		Concurrency      int    `json:"concurrency"`
-		RemuxConcurrency int    `json:"remuxConcurrency"`
-		FailurePolicy    string `json:"failurePolicy"` // fail_open | fail_closed
-	} `json:"queue"`
-
-	Verify struct {
-		FullDecode string `json:"fullDecode"` // full | sample | off
-	} `json:"verify"`
+	Queue Queue `json:"queue"`
 }
 
-// DefaultTranscode returns the defaults decided in the design discussion.
-func DefaultTranscode() Transcode {
-	var t Transcode
-	t.Paths.OutputDir = "/transcoded"
-	t.Paths.WorkDir = "/transcoded/.work"
-	t.Files.Extensions = []string{"mkv", "mp4", "m4v", "avi", "ts"}
-	t.Languages.Keep = []string{"eng", "und"}
-	t.Languages.KeepAllIfNoMatch = true
-	t.Video.Preset = "p5"
-	t.Video.QP = 22
-	t.Video.Container = "mkv"
-	t.Video.DolbyVision = "skip"
-	t.Video.HEVCSource = "copy"
-	t.Video.HEVCReencodeAboveMbps = 0
-	t.Stereo.Enabled = true
-	t.Stereo.BitrateK = 192
-	t.Stereo.Title = "English Stereo (AAC)"
-	t.Stereo.MakeDefault = true
-	t.Stereo.PlaceFirst = true
-	t.Stereo.SkipIfEnglishExist = true
-	t.Stereo.Downmix = "dialogue_boost"
-	t.Progress.DownloadShare = 0.90
-	t.Queue.Concurrency = 2
-	t.Queue.RemuxConcurrency = 2
-	t.Queue.FailurePolicy = "fail_open"
-	t.Verify.FullDecode = "full"
-	return t
+// DefaultProfile returns the defaults decided in the design discussion. Name and
+// Category are left empty for the user to fill in.
+func DefaultProfile() Profile {
+	var p Profile
+	p.Paths.OutputDir = "/transcoded"
+	p.Files.Extensions = []string{"mkv", "mp4", "m4v", "avi", "ts"}
+	p.Languages.Keep = []string{"eng", "und"}
+	p.Languages.KeepAllIfNoMatch = true
+	p.Video = Video{Preset: "p5", QP: 22, Container: "mkv", DolbyVision: "skip", HEVCSource: "copy"}
+	p.Stereo = Stereo{
+		Enabled: true, BitrateK: 192, Title: "English Stereo (AAC)",
+		MakeDefault: true, PlaceFirst: true, SkipIfEnglishExist: true, Downmix: "dialogue_boost",
+	}
+	p.Verify.FullDecode = "full"
+	return p
+}
+
+// DefaultEngine returns the shared defaults.
+func DefaultEngine() Engine {
+	var e Engine
+	e.WorkDir = "/transcoded/.work"
+	e.Progress.DownloadShare = 0.90
+	e.Queue = Queue{Concurrency: 2, RemuxConcurrency: 2, FailurePolicy: "fail_open"}
+	return e
 }
 
 var (
@@ -129,63 +158,65 @@ func cleanList(in []string, strip string) []string {
 	return out
 }
 
-// Validate normalises t in place and returns the first problem found, phrased for the user.
-func (t *Transcode) Validate() error {
-	t.Paths.OutputDir = strings.TrimSpace(t.Paths.OutputDir)
-	t.Paths.WorkDir = strings.TrimSpace(t.Paths.WorkDir)
-	t.Paths.ReportedOutputDir = strings.TrimSpace(t.Paths.ReportedOutputDir)
-	t.Files.Extensions = cleanList(t.Files.Extensions, ".")
-	t.Languages.Keep = cleanList(t.Languages.Keep, "")
-	t.Stereo.Title = strings.TrimSpace(t.Stereo.Title)
+func trimSep(p string) string { return strings.TrimRight(p, `/\`) }
+
+// Validate normalises p in place and returns the first problem found, phrased for the user.
+// Rules that involve other profiles or the shared settings are checked by the Service.
+func (p *Profile) Validate() error {
+	p.Name = strings.TrimSpace(p.Name)
+	p.Category = strings.TrimSpace(p.Category)
+	p.Paths.OutputDir = strings.TrimSpace(p.Paths.OutputDir)
+	p.Paths.ReportedOutputDir = strings.TrimSpace(p.Paths.ReportedOutputDir)
+	p.Files.Extensions = cleanList(p.Files.Extensions, ".")
+	p.Languages.Keep = cleanList(p.Languages.Keep, "")
+	p.Stereo.Title = strings.TrimSpace(p.Stereo.Title)
 
 	switch {
-	case t.Paths.OutputDir == "" || t.Paths.WorkDir == "":
-		return errors.New("output and working folders are required")
-	case !pathmap.IsAbs(t.Paths.OutputDir) || !pathmap.IsAbs(t.Paths.WorkDir):
-		return errors.New("folders must be absolute paths (starting with /)")
-	case strings.EqualFold(strings.TrimRight(t.Paths.OutputDir, `/\`), strings.TrimRight(t.Paths.WorkDir, `/\`)):
-		return errors.New("the working folder must be different from the output folder (it can be a sub-folder of it)")
-	case t.Paths.ReportedOutputDir != "" && !pathmap.IsAbs(t.Paths.ReportedOutputDir):
+	case p.Name == "":
+		return errors.New("give the profile a name")
+	case len([]rune(p.Name)) > 60:
+		return errors.New("the profile name is too long (60 characters at most)")
+	case p.Category == "":
+		return errors.New("choose the download category this profile applies to")
+	case strings.ContainsAny(p.Category, "\r\n"):
+		return errors.New("that is not a valid category name")
+	case p.Paths.OutputDir == "":
+		return errors.New("the output folder is required")
+	case !pathmap.IsAbs(p.Paths.OutputDir):
+		return errors.New("the output folder must be an absolute path (starting with /)")
+	case p.Paths.ReportedOutputDir != "" && !pathmap.IsAbs(p.Paths.ReportedOutputDir):
 		return errors.New("the output folder as HolyArrs sees it must be an absolute path, or left blank")
-	case len(t.Files.Extensions) == 0:
+	case len(p.Files.Extensions) == 0:
 		return errors.New("list at least one file extension to process")
-	case len(t.Languages.Keep) == 0:
+	case len(p.Languages.Keep) == 0:
 		return errors.New("list at least one language to keep (for example eng, und)")
-	case !presetRe.MatchString(t.Video.Preset):
+	case !presetRe.MatchString(p.Video.Preset):
 		return errors.New("preset must be p1 (fastest) to p7 (best quality)")
-	case t.Video.QP < 10 || t.Video.QP > 40:
+	case p.Video.QP < 10 || p.Video.QP > 40:
 		return errors.New("QP must be between 10 and 40 (lower is better quality and a bigger file)")
-	case !oneOf(t.Video.Container, "mkv"):
+	case !oneOf(p.Video.Container, "mkv"):
 		return errors.New("only the mkv container is supported")
-	case !oneOf(t.Video.DolbyVision, "skip"):
+	case !oneOf(p.Video.DolbyVision, "skip"):
 		return errors.New("Dolby Vision files can only be skipped for now")
-	case !oneOf(t.Video.HEVCSource, "copy", "skip"):
+	case !oneOf(p.Video.HEVCSource, "copy", "skip"):
 		return errors.New("HEVC sources must be 'copy' or 'skip'")
-	case t.Video.HEVCReencodeAboveMbps < 0 || t.Video.HEVCReencodeAboveMbps > 500:
+	case p.Video.HEVCReencodeAboveMbps < 0 || p.Video.HEVCReencodeAboveMbps > 500:
 		return errors.New("the HEVC re-encode threshold must be between 0 (never) and 500 Mbps")
-	case t.Stereo.BitrateK < 64 || t.Stereo.BitrateK > 640:
+	case p.Stereo.BitrateK < 64 || p.Stereo.BitrateK > 640:
 		return errors.New("stereo bitrate must be between 64 and 640 kbps")
-	case t.Stereo.Enabled && t.Stereo.Title == "":
+	case p.Stereo.Enabled && p.Stereo.Title == "":
 		return errors.New("give the stereo track a title")
-	case !oneOf(t.Stereo.Downmix, "dialogue_boost", "plain"):
+	case !oneOf(p.Stereo.Downmix, "dialogue_boost", "plain"):
 		return errors.New("downmix must be 'dialogue_boost' or 'plain'")
-	case t.Progress.DownloadShare < 0.5 || t.Progress.DownloadShare > 0.98:
-		return errors.New("the download share of the progress bar must be between 50% and 98%")
-	case t.Queue.Concurrency < 1 || t.Queue.Concurrency > 8:
-		return errors.New("concurrent encodes must be between 1 and 8")
-	case t.Queue.RemuxConcurrency < 1 || t.Queue.RemuxConcurrency > 8:
-		return errors.New("concurrent remuxes must be between 1 and 8")
-	case !oneOf(t.Queue.FailurePolicy, "fail_open", "fail_closed"):
-		return errors.New("failure policy must be 'fail_open' or 'fail_closed'")
-	case !oneOf(t.Verify.FullDecode, "full", "sample", "off"):
+	case !oneOf(p.Verify.FullDecode, "full", "sample", "off"):
 		return errors.New("verify mode must be 'full', 'sample' or 'off'")
 	}
-	for _, e := range t.Files.Extensions {
+	for _, e := range p.Files.Extensions {
 		if !extRe.MatchString(e) {
 			return fmt.Errorf("“%s” is not a valid file extension (use letters and digits, like mkv)", e)
 		}
 	}
-	for _, l := range t.Languages.Keep {
+	for _, l := range p.Languages.Keep {
 		if !langRe.MatchString(l) {
 			return fmt.Errorf("“%s” is not a language code (use 2-3 letters like eng, jpn, und)", l)
 		}
@@ -193,30 +224,228 @@ func (t *Transcode) Validate() error {
 	return nil
 }
 
-// Transcode returns a copy of the current transcode settings.
-func (s *Service) Transcode() Transcode {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return cloneTranscode(s.tc)
+// Validate normalises e in place and returns the first problem found.
+func (e *Engine) Validate() error {
+	e.WorkDir = strings.TrimSpace(e.WorkDir)
+	switch {
+	case e.WorkDir == "":
+		return errors.New("the working folder is required")
+	case !pathmap.IsAbs(e.WorkDir):
+		return errors.New("the working folder must be an absolute path (starting with /)")
+	case e.Progress.DownloadShare < 0.5 || e.Progress.DownloadShare > 0.98:
+		return errors.New("the download share of the progress bar must be between 50% and 98%")
+	case e.Queue.Concurrency < 1 || e.Queue.Concurrency > 8:
+		return errors.New("concurrent encodes must be between 1 and 8")
+	case e.Queue.RemuxConcurrency < 1 || e.Queue.RemuxConcurrency > 8:
+		return errors.New("concurrent remuxes must be between 1 and 8")
+	case !oneOf(e.Queue.FailurePolicy, "fail_open", "fail_closed"):
+		return errors.New("failure policy must be 'fail_open' or 'fail_closed'")
+	}
+	return nil
 }
 
-// SetTranscode validates, saves and applies new transcode settings.
-func (s *Service) SetTranscode(t Transcode) error {
-	if err := t.Validate(); err != nil {
+func sameDir(a, b string) bool {
+	return strings.EqualFold(trimSep(strings.ReplaceAll(a, `\`, "/")), trimSep(strings.ReplaceAll(b, `\`, "/")))
+}
+
+func newID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func cloneProfile(p Profile) Profile {
+	p.Files.Extensions = append([]string(nil), p.Files.Extensions...)
+	p.Languages.Keep = append([]string(nil), p.Languages.Keep...)
+	return p
+}
+
+// Profiles returns copies of all profiles, in the order they were created.
+func (s *Service) Profiles() []Profile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Profile, len(s.profiles))
+	for i, p := range s.profiles {
+		out[i] = cloneProfile(p)
+	}
+	return out
+}
+
+// Profile returns a copy of one profile.
+func (s *Service) Profile(id string) (Profile, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.profiles {
+		if p.ID == id {
+			return cloneProfile(p), true
+		}
+	}
+	return Profile{}, false
+}
+
+// ProfileForCategory returns the profile a download in this category belongs to.
+func (s *Service) ProfileForCategory(category string) (Profile, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.profiles {
+		if p.Category == category {
+			return cloneProfile(p), true
+		}
+	}
+	return Profile{}, false
+}
+
+// SaveProfile validates and stores a profile. An empty ID adds a new one; otherwise the
+// profile with that ID is replaced. The saved profile (with its ID) is returned.
+func (s *Service) SaveProfile(p Profile) (Profile, error) {
+	if err := p.Validate(); err != nil {
+		return Profile{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if sameDir(p.Paths.OutputDir, s.engine.WorkDir) {
+		return Profile{}, errors.New("the output folder must be different from the working folder (the working folder can be a sub-folder of it)")
+	}
+	idx := -1
+	for i, o := range s.profiles {
+		if o.ID == p.ID && p.ID != "" {
+			idx = i
+		}
+	}
+	if p.ID != "" && idx < 0 {
+		return Profile{}, ErrNotFound
+	}
+	for i, o := range s.profiles {
+		if i == idx {
+			continue
+		}
+		if strings.EqualFold(o.Name, p.Name) {
+			return Profile{}, fmt.Errorf("another profile is already called “%s”", o.Name)
+		}
+		if o.Category == p.Category {
+			return Profile{}, fmt.Errorf("the category “%s” is already used by the profile “%s”", p.Category, o.Name)
+		}
+	}
+
+	next := append([]Profile(nil), s.profiles...)
+	if idx < 0 {
+		p.ID = newID()
+		next = append(next, cloneProfile(p))
+	} else {
+		next[idx] = cloneProfile(p)
+	}
+	if err := s.st.SetJSON(profilesSection, next); err != nil {
+		return Profile{}, err
+	}
+	s.profiles = next
+	return cloneProfile(p), nil
+}
+
+// DeleteProfile removes a profile. Downloads in its category are no longer processed.
+func (s *Service) DeleteProfile(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := make([]Profile, 0, len(s.profiles))
+	found := false
+	for _, p := range s.profiles {
+		if p.ID == id {
+			found = true
+			continue
+		}
+		next = append(next, p)
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if err := s.st.SetJSON(profilesSection, next); err != nil {
+		return err
+	}
+	s.profiles = next
+	return nil
+}
+
+// Engine returns the shared settings.
+func (s *Service) Engine() Engine {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.engine
+}
+
+// SetEngine validates, saves and applies the shared settings.
+func (s *Service) SetEngine(e Engine) error {
+	if err := e.Validate(); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.st.SetJSON(transcodeSection, t); err != nil {
+	for _, p := range s.profiles {
+		if sameDir(p.Paths.OutputDir, e.WorkDir) {
+			return fmt.Errorf("the working folder must be different from the output folder of the profile “%s”", p.Name)
+		}
+	}
+	if err := s.st.SetJSON(engineSection, e); err != nil {
 		return err
 	}
-	s.tc = cloneTranscode(t)
+	s.engine = e
 	return nil
 }
 
-// cloneTranscode copies the slices so callers cannot mutate shared state.
-func cloneTranscode(t Transcode) Transcode {
-	t.Files.Extensions = append([]string(nil), t.Files.Extensions...)
-	t.Languages.Keep = append([]string(nil), t.Languages.Keep...)
-	return t
+// legacy is the single global policy saved before profiles existed.
+type legacy struct {
+	Paths struct {
+		OutputDir         string `json:"outputDir"`
+		WorkDir           string `json:"workDir"`
+		ReportedOutputDir string `json:"reportedOutputDir"`
+	} `json:"paths"`
+	Files     Files     `json:"files"`
+	Languages Languages `json:"languages"`
+	Video     Video     `json:"video"`
+	Stereo    Stereo    `json:"stereo"`
+	Progress  struct {
+		DownloadShare float64 `json:"downloadShare"`
+	} `json:"progress"`
+	Queue  Queue  `json:"queue"`
+	Verify Verify `json:"verify"`
+}
+
+// migrate turns the pre-profiles settings (one global policy plus one category in the
+// client settings) into a profile called "Default" and the shared settings, so an
+// existing install keeps working after an upgrade.
+func (s *Service) migrate() error {
+	d, e := DefaultProfile(), DefaultEngine()
+	old := legacy{Files: d.Files, Languages: d.Languages, Video: d.Video, Stereo: d.Stereo, Verify: d.Verify, Queue: e.Queue}
+	old.Paths.OutputDir, old.Paths.WorkDir = d.Paths.OutputDir, e.WorkDir
+	old.Progress.DownloadShare = e.Progress.DownloadShare
+	hadPolicy, err := s.st.GetJSON(legacySection, &old)
+	if err != nil {
+		return err
+	}
+	var oldClients struct {
+		Qbit struct {
+			Category string `json:"category"`
+		} `json:"qbit"`
+	}
+	if _, err := s.st.GetJSON(section, &oldClients); err != nil {
+		return err
+	}
+
+	s.profiles = []Profile{}
+	s.engine = DefaultEngine()
+	if hadPolicy {
+		s.engine.WorkDir = old.Paths.WorkDir
+		s.engine.Progress.DownloadShare = old.Progress.DownloadShare
+		s.engine.Queue = old.Queue
+	}
+	if cat := strings.TrimSpace(oldClients.Qbit.Category); cat != "" {
+		p := Profile{ID: newID(), Name: "Default", Category: cat, Files: old.Files, Languages: old.Languages, Video: old.Video, Stereo: old.Stereo, Verify: old.Verify}
+		p.Paths.OutputDir, p.Paths.ReportedOutputDir = old.Paths.OutputDir, old.Paths.ReportedOutputDir
+		if p.Validate() == nil {
+			s.profiles = append(s.profiles, cloneProfile(p))
+		}
+	}
+	if err := s.st.SetJSON(engineSection, s.engine); err != nil {
+		return err
+	}
+	return s.st.SetJSON(profilesSection, s.profiles)
 }

@@ -8,11 +8,13 @@ export interface Job {
   progress: number
   size: number
   dlspeed: number
+  profile: string
+  profileId: string
 }
 
 export interface JobsResponse {
   configured: boolean
-  category: string
+  profiles: number
   error?: string
   jobs: Job[]
 }
@@ -30,10 +32,6 @@ export interface ClientsView {
     connected: boolean
     version: string
     connError: string
-    categories: string[]
-    categoryError: string
-    category: string
-    categoryMissing: boolean
     pathMap: PathRule[]
   }
   emulated: { username: string; hasPassword: boolean }
@@ -112,8 +110,11 @@ export function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-export interface Transcode {
-  paths: { outputDir: string; workDir: string; reportedOutputDir: string }
+export interface Profile {
+  id: string
+  name: string
+  category: string
+  paths: { outputDir: string; reportedOutputDir: string }
   files: { extensions: string[] }
   languages: { keep: string[]; keepAllIfNoMatch: boolean }
   video: {
@@ -133,14 +134,23 @@ export interface Transcode {
     skipIfEnglishExists: boolean
     downmix: string
   }
-  progress: { downloadShare: number }
-  queue: { concurrency: number; remuxConcurrency: number; failurePolicy: string }
   verify: { fullDecode: string }
 }
 
-export interface TranscodeView {
-  settings: Transcode
-  defaults: Transcode
+export interface Engine {
+  workDir: string
+  progress: { downloadShare: number }
+  queue: { concurrency: number; remuxConcurrency: number; failurePolicy: string }
+}
+
+export interface ProfilesView {
+  profiles: Profile[]
+  engine: Engine
+  defaultProfile: Profile
+  defaultEngine: Engine
+  connected: boolean
+  categories: string[]
+  categoriesError?: string
 }
 
 export interface DirInfo {
@@ -152,15 +162,31 @@ export interface DirInfo {
   error?: string
 }
 
-export interface PathsReport {
-  mappings: { client: string; app: string; info: DirInfo }[]
-  samples: { name: string; clientPath: string; appPath: string; mapped: boolean; exists: boolean; error?: string }[]
+export interface SampleCheck {
+  name: string
+  clientPath: string
+  appPath: string
+  mapped: boolean
+  exists: boolean
+  error?: string
+}
+
+export interface ProfileCheck {
+  id: string
+  name: string
+  category: string
+  samples: SampleCheck[]
   samplesNote?: string
   output: DirInfo
-  work: DirInfo
   publishMode: 'rename' | 'copy' | 'unknown'
   publishNote: string
   reportedOutput: string
+}
+
+export interface PathsReport {
+  mappings: { client: string; app: string; info: DirInfo }[]
+  work: DirInfo
+  profiles: ProfileCheck[]
 }
 
 export interface GpuStep {

@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	backend "holytranscode/internal/backend/qbit"
 	"holytranscode/internal/config"
 	"holytranscode/internal/fsutil"
 	"holytranscode/internal/pathmap"
@@ -46,16 +47,24 @@ type sampleCheck struct {
 	Error      string `json:"error,omitempty"`
 }
 
-type pathsReport struct {
-	Mappings    []mappingCheck `json:"mappings"`
+// profileCheck is the folder check for one profile.
+type profileCheck struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Category    string         `json:"category"`
 	Samples     []sampleCheck  `json:"samples"`
 	SamplesNote string         `json:"samplesNote,omitempty"`
 	Output      fsutil.DirInfo `json:"output"`
-	Work        fsutil.DirInfo `json:"work"`
 	PublishMode string         `json:"publishMode"` // rename | copy | unknown
 	PublishNote string         `json:"publishNote"`
-	// ReportedOutput is the folder HolyArrs will be told finished files are in.
+	// ReportedOutput is the folder HolyArrs will be told this profile's finished files are in.
 	ReportedOutput string `json:"reportedOutput"`
+}
+
+type pathsReport struct {
+	Mappings []mappingCheck `json:"mappings"`
+	Work     fsutil.DirInfo `json:"work"`
+	Profiles []profileCheck `json:"profiles"`
 }
 
 // checkPaths verifies the folder setup against reality: do mapped client paths
@@ -68,73 +77,81 @@ func (s *Server) checkPaths(w http.ResponseWriter, r *http.Request) {
 	_ = readJSONOptional(r, &req)
 
 	cfg := s.cfg.Get()
-	tc := s.cfg.Transcode()
-	rep := pathsReport{Mappings: []mappingCheck{}, Samples: []sampleCheck{}}
+	eng := s.cfg.Engine()
+	rep := pathsReport{Mappings: []mappingCheck{}, Profiles: []profileCheck{}}
 
 	for _, m := range cfg.Qbit.PathMap {
 		rep.Mappings = append(rep.Mappings, mappingCheck{Client: m.Client, App: m.App, Info: fsutil.Stat(m.App)})
 	}
+	rep.Work = s.dirCheck(eng.WorkDir, req.Create)
 
-	// Real jobs make the best test: translate the path qBittorrent reports for them.
-	switch cl, err := s.prov.Client(); {
-	case err != nil:
-		rep.SamplesNote = "Connect qBittorrent first to test with real downloads."
-	case cfg.Qbit.Category == "":
-		rep.SamplesNote = "Pick a category first to test with real downloads."
-	default:
-		c, cancel := ctx(r)
-		defer cancel()
-		ts, err := cl.TorrentsInCategory(c, cfg.Qbit.Category)
-		if err != nil {
-			rep.SamplesNote = "Could not read qBittorrent: " + err.Error()
-			break
+	cl, clErr := s.prov.Client()
+	for _, p := range s.cfg.Profiles() {
+		pc := profileCheck{ID: p.ID, Name: p.Name, Category: p.Category, Samples: []sampleCheck{}}
+
+		// Real jobs make the best test: translate the path qBittorrent reports for them.
+		if clErr != nil {
+			pc.SamplesNote = "Connect qBittorrent first to test with real downloads."
+		} else {
+			pc.Samples, pc.SamplesNote = s.sampleJobs(r, cl, p.Category, cfg.Qbit.PathMap)
 		}
-		if len(ts) == 0 {
-			rep.SamplesNote = "No jobs in the category yet, so only the folders above were checked."
-		}
-		for i, t := range ts {
-			if i == 5 {
-				break
-			}
-			cp := t.ContentPath
-			if cp == "" {
-				cp = strings.TrimRight(t.SavePath, `/\`) + "/" + t.Name
-			}
-			ap, mapped := pathmap.Map(cfg.Qbit.PathMap, cp)
-			sc := sampleCheck{Name: t.Name, ClientPath: cp, AppPath: ap, Mapped: mapped}
-			if _, err := os.Stat(ap); err != nil {
-				sc.Error = "not found at this path from inside the app"
-				if !mapped {
-					sc.Error += " (no mapping rule matched; add one if the client uses a different path)"
+
+		pc.Output = s.dirCheck(p.Paths.OutputDir, req.Create)
+		pc.PublishMode, pc.PublishNote = "unknown", "Check again once both folders exist."
+		if pc.Output.Exists && rep.Work.Exists {
+			if same, err := fsutil.SameFilesystem(eng.WorkDir, p.Paths.OutputDir); err == nil {
+				if same {
+					pc.PublishMode = "rename"
+					pc.PublishNote = "Working and output folders share a filesystem: finished files are published with an instant rename."
+				} else {
+					pc.PublishMode = "copy"
+					pc.PublishNote = "Working and output folders are on different filesystems: each finished file is copied into the output folder before it is published (one extra write per job)."
 				}
-			} else {
-				sc.Exists = true
-			}
-			rep.Samples = append(rep.Samples, sc)
-		}
-	}
-
-	rep.Output = s.dirCheck(tc.Paths.OutputDir, req.Create)
-	rep.Work = s.dirCheck(tc.Paths.WorkDir, req.Create)
-
-	rep.PublishMode, rep.PublishNote = "unknown", "Check again once both folders exist."
-	if rep.Output.Exists && rep.Work.Exists {
-		if same, err := fsutil.SameFilesystem(tc.Paths.WorkDir, tc.Paths.OutputDir); err == nil {
-			if same {
-				rep.PublishMode = "rename"
-				rep.PublishNote = "Working and output folders share a filesystem: finished files are published with an instant rename."
-			} else {
-				rep.PublishMode = "copy"
-				rep.PublishNote = "Working and output folders are on different filesystems: each finished file is copied into the output folder before it is published (one extra write per job)."
 			}
 		}
-	}
-
-	rep.ReportedOutput = tc.Paths.ReportedOutputDir
-	if rep.ReportedOutput == "" {
-		rep.ReportedOutput = path.Clean(strings.ReplaceAll(tc.Paths.OutputDir, `\`, "/"))
+		pc.ReportedOutput = p.Paths.ReportedOutputDir
+		if pc.ReportedOutput == "" {
+			pc.ReportedOutput = path.Clean(strings.ReplaceAll(p.Paths.OutputDir, `\`, "/"))
+		}
+		rep.Profiles = append(rep.Profiles, pc)
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// sampleJobs resolves up to five of a category's real jobs through the folder mapping.
+func (s *Server) sampleJobs(r *http.Request, cl *backend.Client, category string, rules []pathmap.Rule) ([]sampleCheck, string) {
+	out := []sampleCheck{}
+	c, cancel := ctx(r)
+	defer cancel()
+	ts, err := cl.TorrentsInCategory(c, category)
+	if err != nil {
+		return out, "Could not read qBittorrent: " + err.Error()
+	}
+	note := ""
+	if len(ts) == 0 {
+		note = "No jobs in this category yet, so only the folders were checked."
+	}
+	for i, t := range ts {
+		if i == 5 {
+			break
+		}
+		cp := t.ContentPath
+		if cp == "" {
+			cp = strings.TrimRight(t.SavePath, `/\`) + "/" + t.Name
+		}
+		ap, mapped := pathmap.Map(rules, cp)
+		sc := sampleCheck{Name: t.Name, ClientPath: cp, AppPath: ap, Mapped: mapped}
+		if _, err := os.Stat(ap); err != nil {
+			sc.Error = "not found at this path from inside the app"
+			if !mapped {
+				sc.Error += " (no mapping rule matched; add one if the client uses a different path)"
+			}
+		} else {
+			sc.Exists = true
+		}
+		out = append(out, sc)
+	}
+	return out, note
 }
 
 // dirCheck probes a folder this app owns. Missing folders are only created on request.

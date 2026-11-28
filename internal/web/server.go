@@ -59,10 +59,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/clients/pathmap", s.savePathMap)
 	mux.HandleFunc("POST /api/paths/check", s.checkPaths)
 	mux.HandleFunc("PUT /api/clients/emulated", s.saveEmulated)
-	mux.HandleFunc("PUT /api/clients/category", s.saveCategory)
-	mux.HandleFunc("POST /api/clients/category", s.createCategory)
-	mux.HandleFunc("GET /api/transcode", s.getTranscode)
-	mux.HandleFunc("PUT /api/transcode", s.putTranscode)
+	mux.HandleFunc("GET /api/profiles", s.getProfiles)
+	mux.HandleFunc("POST /api/profiles", s.addProfile)
+	mux.HandleFunc("PUT /api/profiles/{id}", s.putProfile)
+	mux.HandleFunc("DELETE /api/profiles/{id}", s.deleteProfile)
+	mux.HandleFunc("PUT /api/engine", s.putEngine)
+	mux.HandleFunc("POST /api/categories", s.createCategory)
 	mux.HandleFunc("GET /api/requests", s.requests)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/gpu/test", s.gpuTest)
@@ -153,15 +155,23 @@ func ctx(r *http.Request) (context.Context, context.CancelFunc) {
 
 // ---- jobs --------------------------------------------------------------
 
-// jobs lists only the downloads in the category chosen during setup: those are
-// the ones this app will transcode. Everything else in qBittorrent is not our concern.
+// job is a download being tracked, with the profile it belongs to.
+type job struct {
+	backend.Torrent
+	Profile   string `json:"profile"`
+	ProfileID string `json:"profileId"`
+}
+
+// jobs lists only the downloads in a category that has a profile: those are the ones
+// this app will transcode. Everything else in qBittorrent is not our concern.
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
+	profiles := s.cfg.Profiles()
 	out := struct {
-		Configured bool              `json:"configured"`
-		Category   string            `json:"category"`
-		Error      string            `json:"error,omitempty"`
-		Jobs       []backend.Torrent `json:"jobs"`
-	}{Category: s.cfg.Get().Qbit.Category, Jobs: []backend.Torrent{}}
+		Configured bool   `json:"configured"`
+		Profiles   int    `json:"profiles"`
+		Error      string `json:"error,omitempty"`
+		Jobs       []job  `json:"jobs"`
+	}{Profiles: len(profiles), Jobs: []job{}}
 
 	cl, err := s.prov.Client()
 	if err != nil {
@@ -170,17 +180,17 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Configured = true
-	if out.Category == "" { // setup is incomplete: nothing is being tracked yet
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
 	c, cancel := ctx(r)
 	defer cancel()
-	ts, err := cl.TorrentsInCategory(c, out.Category)
-	if err != nil {
-		out.Error = err.Error()
-	} else {
-		out.Jobs = ts
+	for _, p := range profiles {
+		ts, err := cl.TorrentsInCategory(c, p.Category)
+		if err != nil {
+			out.Error = err.Error()
+			break
+		}
+		for _, t := range ts {
+			out.Jobs = append(out.Jobs, job{Torrent: t, Profile: p.Name, ProfileID: p.ID})
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -218,8 +228,6 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 	var v clientsView
 	v.Qbit.URL, v.Qbit.Username = cfg.Qbit.URL, cfg.Qbit.Username
 	v.Qbit.HasPassword = cfg.Qbit.Password != ""
-	v.Qbit.Category = cfg.Qbit.Category
-	v.Qbit.Categories = []string{}
 	v.Qbit.PathMap = append([]pathmap.Rule{}, cfg.Qbit.PathMap...)
 	v.Emulated.Username = cfg.Emulated.Username
 	v.Emulated.HasPassword = cfg.Emulated.Password != ""
@@ -236,22 +244,9 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 			v.Qbit.ConnError = err.Error()
 		} else {
 			v.Qbit.Connected, v.Qbit.Version = true, ver
-			if cats, err := cl.Categories(c); err != nil {
-				v.Qbit.CategoryError = err.Error()
-			} else {
-				v.Qbit.Categories = cats
-				if cfg.Qbit.Category != "" {
-					v.Qbit.CategoryMissing = true
-					for _, n := range cats {
-						if n == cfg.Qbit.Category {
-							v.Qbit.CategoryMissing = false
-						}
-					}
-				}
-			}
 		}
 	}
-	v.SetupDone = v.Qbit.Connected && cfg.Qbit.Category != "" && !v.Qbit.CategoryMissing &&
+	v.SetupDone = v.Qbit.Connected && len(s.cfg.Profiles()) > 0 &&
 		cfg.Emulated.Username != "" && cfg.Emulated.Password != ""
 	return v
 }
@@ -307,11 +302,7 @@ func (s *Server) saveQbit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.cfg.Update(func(c *config.Settings) {
-		changed := strings.TrimRight(f.URL, "/") != c.Qbit.URL
 		c.Qbit.URL, c.Qbit.Username, c.Qbit.Password = f.URL, f.Username, f.Password
-		if changed {
-			c.Qbit.Category = "" // categories belong to one specific client: pick again
-		}
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
@@ -345,93 +336,6 @@ func (s *Server) saveEmulated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-func (s *Server) saveCategory(w http.ResponseWriter, r *http.Request) {
-	var f struct {
-		Category string `json:"category"`
-	}
-	if !readJSON(w, r, &f) {
-		return
-	}
-	cl, err := s.prov.Client()
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	c, cancel := ctx(r)
-	defer cancel()
-	cats, err := cl.Categories(c)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	found := false
-	for _, n := range cats { // only accept a category that really exists
-		found = found || n == f.Category
-	}
-	if !found {
-		writeErr(w, http.StatusBadRequest, "that category does not exist in qBittorrent")
-		return
-	}
-	if err := s.cfg.Update(func(c *config.Settings) { c.Qbit.Category = f.Category }); err != nil {
-		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-func (s *Server) createCategory(w http.ResponseWriter, r *http.Request) {
-	var f struct {
-		Name string `json:"name"`
-	}
-	if !readJSON(w, r, &f) {
-		return
-	}
-	f.Name = strings.TrimSpace(f.Name)
-	if f.Name == "" || strings.ContainsAny(f.Name, "\r\n") {
-		writeErr(w, http.StatusBadRequest, "enter a category name")
-		return
-	}
-	cl, err := s.prov.Client()
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	c, cancel := ctx(r)
-	defer cancel()
-	if err := cl.CreateCategory(c, f.Name, ""); err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	if err := s.cfg.Update(func(c *config.Settings) { c.Qbit.Category = f.Name }); err != nil {
-		writeErr(w, http.StatusInternalServerError, "created, but could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-// ---- transcode settings -----------------------------------------------
-
-type transcodeView struct {
-	Settings config.Transcode `json:"settings"`
-	Defaults config.Transcode `json:"defaults"`
-}
-
-func (s *Server) getTranscode(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, transcodeView{Settings: s.cfg.Transcode(), Defaults: config.DefaultTranscode()})
-}
-
-func (s *Server) putTranscode(w http.ResponseWriter, r *http.Request) {
-	var t config.Transcode
-	if !readJSON(w, r, &t) {
-		return
-	}
-	if err := s.cfg.SetTranscode(t); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, transcodeView{Settings: s.cfg.Transcode(), Defaults: config.DefaultTranscode()})
 }
 
 // ---- request log -------------------------------------------------------
@@ -479,23 +383,11 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			add(false, "Real qBittorrent", err.Error())
 		} else {
 			add(true, "Real qBittorrent", "connected, version "+v)
-			switch cats, err := cl.Categories(c); {
-			case err != nil:
-				add(false, "Category", err.Error())
-			case cfg.Qbit.Category == "":
-				add(false, "Category", "none selected: nothing will be processed. Pick one under Download clients.")
-			default:
-				found := false
-				for _, n := range cats {
-					found = found || n == cfg.Qbit.Category
-				}
-				if found {
-					add(true, "Category", "“"+cfg.Qbit.Category+"” exists in qBittorrent")
-				} else {
-					add(false, "Category", "“"+cfg.Qbit.Category+"” no longer exists in qBittorrent; pick again")
-				}
-			}
+			s.profileHealth(cl, c, add)
 		}
+	}
+	if len(s.cfg.Profiles()) == 0 {
+		add(false, "Profiles", "none yet: nothing will be processed. Add one under Profiles.")
 	}
 	if cfg.Emulated.Username == "" || cfg.Emulated.Password == "" {
 		add(false, "Emulated qBittorrent", "credentials for HolyArrs are not set; logins will be refused")

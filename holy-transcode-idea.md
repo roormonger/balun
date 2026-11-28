@@ -221,3 +221,13 @@ Path settings (all editable in the GUI):
 "Check" buttons: the Download clients page takes real jobs in the category, translates their paths and confirms the app can see them; the Transcode page checks the output and working folders (exist, writable, free space) and reports whether publishing will rename or copy. Folders are only created on request.
 
 Still unknown: the paths qBittorrent reports for the user's torrents and whether HolyArrs uses a path map for qBittorrent today. The user's Unmanic libraries suggest `/downloads/complete/torrent/radarr` and `/downloads/complete/radarr`.
+
+## 16. Profiles (replaces the single global policy)
+
+Idea from the user: transcode profiles, each linked to a download category, so movies and shows (or anything else) can use different settings, and the app picks the profile from the category a job arrives with. HolyArrs can use one general category or separate ones per library, so this fits either way.
+
+- The Transcode tab became a Profiles tab: an Add button and a list of profiles. The category is chosen (from the real client's list) inside the profile, and the category step was removed from the Download clients page.
+- A profile holds everything per library: files, languages, video, stereo track, verify mode and its output folder (plus the output path as HolyArrs sees it).
+- Shared by all profiles: working folder, queue limits, failure policy and the progress split, because there is one GPU and one scratch folder.
+- One category per profile and one profile per category. Categories with no profile are passed through untouched.
+- An existing single-policy install is migrated to a profile named "Default".

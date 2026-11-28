@@ -12,11 +12,11 @@ Goals
 - Sit between HolyArrs and the real qBittorrent (later SABnzbd). HolyArrs sees only this app as its downloader.
 - When a real download finishes, transcode it on the NVIDIA GPU, then report the transcoded file as the finished download.
 - Show an honest-looking in-progress download while transcoding (section 6).
-- One global policy. Web GUI for setup and monitoring, built with the core.
+- Transcode profiles, each linked to one download category (movies and shows can differ). Web GUI for setup and monitoring, built with the core.
 - Fail open: any problem means the original file is reported and imported.
 
 Non-goals (for now)
-- Radarr/Sonarr/Lidarr compatibility, other download clients, profiles or rules by category, pluggable steps, remote encoders, HolyArrs API integration.
+- Radarr/Sonarr/Lidarr compatibility, other download clients, rules finer than a category, pluggable steps, remote encoders, HolyArrs API integration.
 
 ---
 
@@ -46,6 +46,8 @@ Listeners (all configurable):
 ---
 
 ## 3. Configuration
+
+> **Update (profiles).** The single global policy was replaced by *profiles*. A profile is a name, one download category and a full set of transcode settings (files, languages, video, stereo track, verify, output folder, reported output folder). A download is processed with the profile whose category it has; categories without a profile are left alone, and no two profiles share a category. The working folder, queue limits, failure policy and progress split are shared by all profiles (one GPU, one scratch folder). The GUI's Profiles page lists, adds, edits and deletes profiles and holds the shared settings; the category is chosen from the real client's list inside the profile. Settings saved before profiles existed are migrated to a profile called "Default". Where this section shows `categories`, read it as "the categories of the profiles".
 
 Stored in SQLite (`settings` table, one JSON blob per section) and edited in the GUI. A bootstrap file or env vars only set listen ports and the data directory.
 

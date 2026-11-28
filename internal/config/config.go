@@ -19,9 +19,6 @@ type Qbit struct {
 	// PathMap translates folders as the client reports them into folders as this
 	// app sees them (they differ when containers mount the same folder differently).
 	PathMap []pathmap.Rule `json:"pathMap"`
-	// Category is the one category HolyArrs uses. Chosen from the real client's
-	// own list in the GUI, never typed. Empty means setup is incomplete.
-	Category string `json:"category"`
 }
 
 // EmulatedQbit are the credentials HolyArrs is given for the emulated client.
@@ -41,17 +38,29 @@ type Service struct {
 	mu  sync.RWMutex
 	st  *store.Store
 	cur Settings
-	tc  Transcode
+
+	profiles []Profile
+	engine   Engine
 }
 
 // Load reads the settings from the store (defaults if none are saved yet).
 func Load(st *store.Store) (*Service, error) {
-	s := &Service{st: st, tc: DefaultTranscode()}
+	s := &Service{st: st, engine: DefaultEngine(), profiles: []Profile{}}
 	if _, err := st.GetJSON(section, &s.cur); err != nil {
 		return nil, err
 	}
+	found, err := st.GetJSON(profilesSection, &s.profiles)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return s, s.migrate()
+	}
+	if s.profiles == nil {
+		s.profiles = []Profile{}
+	}
 	// Unmarshalling into the defaults keeps defaults for any field missing in older saves.
-	if _, err := st.GetJSON(transcodeSection, &s.tc); err != nil {
+	if _, err := st.GetJSON(engineSection, &s.engine); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -81,6 +90,5 @@ func (s *Service) Update(fn func(*Settings)) error {
 func normalize(s *Settings) {
 	s.Qbit.URL = strings.TrimRight(strings.TrimSpace(s.Qbit.URL), "/")
 	s.Qbit.Username = strings.TrimSpace(s.Qbit.Username)
-	s.Qbit.Category = strings.TrimSpace(s.Qbit.Category)
 	s.Emulated.Username = strings.TrimSpace(s.Emulated.Username)
 }
