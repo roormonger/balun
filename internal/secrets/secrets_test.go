@@ -103,3 +103,37 @@ func TestKeyFromEnvironment(t *testing.T) {
 		t.Fatalf("hex key: %v", err)
 	}
 }
+
+func TestCreatedFlagAndMovingTheKeyToTheEnvironment(t *testing.T) {
+	t.Setenv("SECRET_KEY", "")
+	dir := t.TempDir()
+	first, err := secrets.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Created || first.KeyFile != filepath.Join(dir, "secret.key") {
+		t.Fatalf("a first start generates a key: %+v", first)
+	}
+	second, _ := secrets.Open(dir)
+	if second.Created {
+		t.Fatal("a second start reuses the key file")
+	}
+	sealed := first.Seal("qbit-password")
+	hexKey := first.KeyHex()
+	if len(hexKey) != 64 {
+		t.Fatalf("key text: %q", hexKey)
+	}
+
+	// the user later puts the shown key into SECRET_KEY and may delete the file: nothing is lost
+	t.Setenv("SECRET_KEY", hexKey)
+	moved, err := secrets.Open(t.TempDir()) // a different, empty data folder: no key file at all
+	if err != nil || moved.Source != secrets.FromEnv {
+		t.Fatalf("env key: %v", err)
+	}
+	if got, err := moved.Open(sealed); err != nil || got != "qbit-password" {
+		t.Fatalf("credentials after moving the key to the environment: %q %v", got, err)
+	}
+	if moved.Created || moved.KeyFile != "" {
+		t.Fatalf("an environment key has no file: %+v", moved)
+	}
+}

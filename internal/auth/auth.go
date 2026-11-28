@@ -175,10 +175,11 @@ func clientIP(addr string) string {
 	return addr
 }
 
-// Login checks the password for a client and starts a session, returning its token.
-func (s *Service) Login(remoteAddr, password string) (string, error) {
+// attempt checks a typed password for a client, counting wrong tries: five in a row lock
+// that client out for a minute.
+func (s *Service) attempt(remoteAddr, password string) error {
 	if !s.Status().Required {
-		return "", ErrNoPassword
+		return ErrNoPassword
 	}
 	ip := clientIP(remoteAddr)
 	s.mu.Lock()
@@ -186,7 +187,7 @@ func (s *Service) Login(remoteAddr, password string) (string, error) {
 	if f := s.fails[ip]; f != nil && now.Before(f.lockedUntil) {
 		wait := f.lockedUntil.Sub(now)
 		s.mu.Unlock()
-		return "", &LockedError{RetryAfter: wait}
+		return &LockedError{RetryAfter: wait}
 	}
 	s.mu.Unlock()
 
@@ -203,13 +204,25 @@ func (s *Service) Login(remoteAddr, password string) (string, error) {
 			f.first = now
 		}
 		s.mu.Unlock()
-		return "", ErrWrongPassword
+		return ErrWrongPassword
 	}
 	s.mu.Lock()
 	delete(s.fails, ip)
 	s.mu.Unlock()
+	return nil
+}
+
+// Login checks the password for a client and starts a session, returning its token.
+func (s *Service) Login(remoteAddr, password string) (string, error) {
+	if err := s.attempt(remoteAddr, password); err != nil {
+		return "", err
+	}
 	return s.newSession()
 }
+
+// Confirm asks a signed-in user for the password again before something sensitive (no
+// session is created). Wrong tries count toward the same lockout as signing in.
+func (s *Service) Confirm(remoteAddr, password string) error { return s.attempt(remoteAddr, password) }
 
 func (s *Service) newSession() (string, error) {
 	b := make([]byte, 32)

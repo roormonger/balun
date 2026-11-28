@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -75,6 +76,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("PUT /api/auth/password", s.authSetPassword)
 	mux.HandleFunc("POST /api/auth/password/remove", s.authRemovePassword)
+	mux.HandleFunc("GET /api/secrets", s.getSecretKeyStatus)
+	mux.HandleFunc("POST /api/secrets/reveal", s.revealSecretKey)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/clients", s.clients)
 	mux.HandleFunc("PUT /api/clients/qbit", s.saveQbit)
@@ -684,6 +687,13 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		add(false, "Emulated qBittorrent", "credentials for HolyArrs are not set; logins will be refused")
 	} else {
 		add(true, "Emulated qBittorrent", "credentials set; reachable on the GUI port (also under /qbit)"+portNote(s.frontPort))
+	}
+	if u := os.Geteuid(); u >= 0 { // Unix only
+		who := fmt.Sprintf("user %d:%d", u, os.Getegid())
+		if u == 0 {
+			who += " (root). To run as another user, set PUID and PGID; with rootless Docker, root is already your own user"
+		}
+		add(true, "Runs as", who)
 	}
 	switch st := s.auth.Status(); {
 	case !st.Required:

@@ -311,3 +311,9 @@ export interface HolyArrsReport {
   error?: string
   probes: { name: string; path: string; ok: boolean; status: number; detail?: string }[]
 }
+
+export interface SecretKeyStatus {
+  source: '' | 'env' | 'file'
+  keyFile?: string
+  canReveal: boolean
+}

@@ -35,8 +35,16 @@ func main() {
 	qbitAddr := env("QBIT_LISTEN", ":8081")
 	sabAddr := env("SAB_LISTEN", ":8082")
 
+	if err := applyUmask(); err != nil {
+		log.Fatalf("%v", err)
+	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		log.Fatalf("data dir: %v", err)
+	}
+	// With PUID/PGID set (and the container started as root), the app runs as that user from
+	// here on, with the data folder handed to it. Nothing else on disk is changed.
+	if err := dropPrivileges(dataDir); err != nil {
+		log.Fatalf("PUID/PGID: %v", err)
 	}
 	st, err := store.Open(filepath.Join(dataDir, "holytranscode.db"))
 	if err != nil {
@@ -49,6 +57,10 @@ func main() {
 		log.Fatalf("secret key: %v", err)
 	}
 	log.Printf("saved credentials are encrypted with the %s", box.Source)
+	if box.Created {
+		log.Printf("NOTICE: SECRET_KEY is not set, so a random key was generated and saved in %s. To keep the key outside the data "+
+			"folder, copy it into a SECRET_KEY environment variable (Settings > Security shows it to a signed-in user).", box.KeyFile)
+	}
 	cfg, err := config.LoadWithSecrets(st, box)
 	if err != nil {
 		log.Fatalf("settings: %v", err)

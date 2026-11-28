@@ -49,7 +49,7 @@ func Prepare(path string) DirInfo {
 	probe := filepath.Join(path, fmt.Sprintf(".holytranscode-probe-%d", os.Getpid()))
 	f, err := os.Create(probe)
 	if err != nil {
-		d.Error = "cannot write here: " + friendly(err) + " (is the folder mounted read-only?)"
+		d.Error = "cannot write here: " + friendly(err) + " (is the folder mounted read-only, or owned by another user?" + whoAmI() + " In Docker, set PUID and PGID to a user that may write here.)"
 		return d
 	}
 	f.Close()
@@ -61,6 +61,14 @@ func Prepare(path string) DirInfo {
 // SameFilesystem reports whether a and b live on the same filesystem, which decides
 // whether publishing a finished file can be an instant rename or needs a copy.
 func SameFilesystem(a, b string) (bool, error) { return sameFS(a, b) }
+
+// whoAmI says which user the app runs as (Unix only), for permission errors.
+func whoAmI() string {
+	if u := os.Geteuid(); u >= 0 {
+		return fmt.Sprintf(" This app runs as user %d:%d.", u, os.Getegid())
+	}
+	return ""
+}
 
 func friendly(err error) string {
 	switch {

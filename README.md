@@ -131,8 +131,23 @@ The dedicated ports (8081 for qBittorrent, 8082 for SABnzbd) keep working too, a
 
 **GUI password.** Set one under Settings > Security (or set the `GUI_PASSWORD` environment variable, which then wins and cannot be changed from the GUI). Until one is set the GUI is open and shows a warning. Only the GUI's API is protected: the page itself is public (it has to show the sign-in form), and the emulated qBittorrent and SABnzbd keep their own credentials, so HolyArrs is not affected. A stored password is a salted PBKDF2-SHA256 hash. A sign-in lasts two weeks of activity and survives a restart; changing the password signs every other browser out. Five wrong passwords lock that client out for a minute. **Forgot it?** Set `GUI_PASSWORD` to something you know and restart, sign in, then set a new one under Settings and remove the variable.
 
-**Encrypted credentials.** The qBittorrent password and API key, the SABnzbd and HolyArrs keys, and the credentials HolyArrs uses to reach this app are stored encrypted (AES-256-GCM) in the database. The key comes from the `SECRET_KEY` environment variable if it is set (any long random string), otherwise from a random key file, `secret.key`, created in the data folder. The file keeps the credentials out of sight in a copy of the database on its own (a backup, a file sent for support) but not from someone who gets the whole data folder; set `SECRET_KEY` in the compose file to keep the key outside it. If the key changes, the credentials that cannot be decrypted are left empty and Health says so (put the old key back to recover them). Credentials saved before encryption existed are encrypted the first time the app starts.
+**Encrypted credentials.** The qBittorrent password and API key, the SABnzbd and HolyArrs keys, and the credentials HolyArrs uses to reach this app are stored encrypted (AES-256-GCM) in the database. The key comes from the `SECRET_KEY` environment variable if it is set (any long random string). If it is not, the app generates a random key on first start and keeps it in a key file, `secret.key`, in the data folder (a notice in the container log says so; the key itself is never logged). To move it to the environment later, open Settings > Security > Encryption key, type your GUI password to show it, copy the `SECRET_KEY=...` line into your compose file, secret or `.env` file, and restart: every saved credential stays readable and the key file is no longer needed. The file keeps the credentials out of sight in a copy of the database on its own (a backup, a file sent for support) but not from someone who gets the whole data folder; set `SECRET_KEY` in the compose file to keep the key outside it. If the key changes, the credentials that cannot be decrypted are left empty and Health says so (put the old key back to recover them). Credentials saved before encryption existed are encrypted the first time the app starts.
 
 **qBittorrent API key.** On qBittorrent 5.2 or newer you can sign in to the real qBittorrent with an API key instead of a username and password (Settings > qBittorrent > Sign in with). HolyArrs can also use an API key for the emulated qBittorrent, as an alternative to the username and password.
 
 A saved password or key is never sent to a different address than the one it was saved for: when you change an address, type the credential again.
+
+## Permissions: PUID, PGID and UMASK
+
+By default the container runs as root, so it can read and write anywhere it is given, but the files it creates (transcoded output, the data folder) belong to root on the host. To avoid that, set `PUID` and `PGID` (like the linuxserver.io images) to the user and group that should own them:
+
+```yaml
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - UMASK=022   # optional: 022 makes files 644, 002 makes them group-writable
+```
+
+At start the app hands its data folder (`/data`) to that user, then runs as that user, ffmpeg included. It never changes the ownership of your media, download, output or working folders: those must already allow that user to write (the output and working folders) or read (downloads). The Health page shows which user the app runs as, and a "cannot write here" message in the folder checks says so too. If only one of `PUID` or `PGID` is set, the other takes the same number. Both are ignored if the container was not started as root (for example with a `user:` setting); the data folder must then already be writable by that user.
+
+**Rootless Docker (or rootless Podman):** leave `PUID` and `PGID` unset. In a rootless setup the container's root is already your own user on the host, so files created by the app belong to you, and your existing media folders appear to the container as owned by root, which it can use. Setting `PUID=1000` there would run the app as a *different*, mapped user (a sub-id on the host), and files it creates would no longer belong to you.

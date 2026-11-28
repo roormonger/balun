@@ -193,6 +193,15 @@ func (s *Service) SecretsSource() string {
 	return string(s.box.Source)
 }
 
+// SecretKey returns the encryption key and its file path, but only when the key lives in the
+// key file (when it comes from SECRET_KEY the user already has it).
+func (s *Service) SecretKey() (hex, file string, ok bool) {
+	if s.box == nil || s.box.Source != secrets.FromFile {
+		return "", "", false
+	}
+	return s.box.KeyHex(), s.box.KeyFile, true
+}
+
 // SecretsError says why saved credentials could not be used, or is empty.
 func (s *Service) SecretsError() string {
 	s.mu.RLock()

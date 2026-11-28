@@ -1,6 +1,6 @@
 import { Alert, Button, Card, Chip, Input, Label, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
-import { api, errMsg, type AuthStatus, type ClientsView, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
+import { api, errMsg, type AuthStatus, type ClientsView, type SecretKeyStatus, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
 import { Num, Pick } from '../components/Form'
 import { MappingResult } from '../components/PathChecks'
 import { usePoll } from '../usePoll'
@@ -588,12 +588,92 @@ function SecurityCard({ onAuthChange }: { onAuthChange: () => void }) {
             {has && <p className="text-xs text-muted">Changing the password signs out every other browser. Forgot it? Set GUI_PASSWORD in the environment and restart.</p>}
           </>
         )}
-        <p className="text-xs text-muted">
-          Saved passwords and API keys (qBittorrent, SABnzbd, HolyArrs) are encrypted in the database. The key comes from the SECRET_KEY
-          environment variable, or from a key file in the data folder. See the Health page for which.
-        </p>
+        <EncryptionKeySection />
       </Card.Content>
     </Card>
+  )
+}
+
+// Where the key that encrypts the saved passwords and API keys comes from, and how to move it to
+// an environment variable (a secret or .env file) so it is kept outside the data folder.
+function EncryptionKeySection() {
+  const { data } = usePoll<SecretKeyStatus>('/secrets')
+  const [password, setPassword] = useState('')
+  const [line, setLine] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!data) return null
+
+  async function reveal() {
+    setBusy(true)
+    try {
+      const r = await api<{ line: string }>('POST', '/secrets/reveal', { password })
+      setLine(r.line)
+      setPassword('')
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(line)
+      toast.success('Copied.')
+    } catch {
+      toast.danger('Could not copy. Select the text and copy it by hand.')
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-separator pt-5">
+      <Heading>Encryption key</Heading>
+      {data.source === '' && <p className="text-sm text-danger">Saved passwords and API keys are not encrypted: there is no encryption key.</p>}
+      {data.source === 'env' && (
+        <p className="text-sm text-muted">
+          Saved passwords and API keys are encrypted in the database with the key from the SECRET_KEY environment variable. Keep that value
+          in your secrets: without it they cannot be read.
+        </p>
+      )}
+      {data.source === 'file' && (
+        <>
+          <p className="text-sm text-muted">
+            SECRET_KEY is not set, so a random key was generated and saved in <Mono>{data.keyFile ?? 'secret.key'}</Mono>. That keeps saved
+            passwords and API keys out of sight in a copy of the database alone. To keep the key outside the data folder too, put it in a
+            SECRET_KEY environment variable (a secret or a .env file), restart, and the key file is no longer needed.
+          </p>
+          {line ? (
+            <div className="flex flex-col gap-2">
+              <code className="rounded bg-default p-2 text-xs break-all">{line}</code>
+              <div className="flex gap-2">
+                <Button size="sm" variant="secondary" onPress={copy}>
+                  Copy
+                </Button>
+                <Button size="sm" variant="ghost" onPress={() => setLine('')}>
+                  Hide
+                </Button>
+              </div>
+              <p className="text-xs text-muted">Anyone with this key and a copy of the database can read the saved credentials. Do not paste it anywhere public.</p>
+            </div>
+          ) : data.canReveal ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <TextField className="min-w-44 flex-1" value={password} onChange={setPassword} type="password">
+                <Label>GUI password, to show the key</Label>
+                <Input variant="secondary" autoComplete="current-password" />
+              </TextField>
+              <Button variant="secondary" isPending={busy} isDisabled={password === ''} onPress={reveal}>
+                Show the key
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              Set a GUI password above to be able to show the key here, or read the file on the host, for example{' '}
+              <Mono>{`docker exec <container> cat ${data.keyFile ?? '/data/secret.key'}`}</Mono>.
+            </p>
+          )}
+        </>
+      )}
+    </div>
   )
 }
 

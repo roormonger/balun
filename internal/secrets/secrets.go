@@ -35,8 +35,13 @@ const (
 // Box seals and opens strings.
 type Box struct {
 	aead cipher.AEAD
+	key  []byte
 	// Source is where the key came from, for the Settings page.
 	Source Source
+	// KeyFile is the key file's path when the key lives in one.
+	KeyFile string
+	// Created is true when this start generated a new key file (nothing was configured).
+	Created bool
 }
 
 // New builds a Box from a 32-byte key.
@@ -52,8 +57,12 @@ func New(key []byte) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Box{aead: aead}, nil
+	return &Box{aead: aead, key: append([]byte(nil), key...)}, nil
 }
+
+// KeyHex returns the key as 64 hex characters. That is exactly what SECRET_KEY accepts, so
+// putting this value in SECRET_KEY keeps every saved credential readable.
+func (b *Box) KeyHex() string { return hex.EncodeToString(b.key) }
 
 // keyFromText turns the SECRET_KEY text into 32 bytes: 64 hex characters are used as they
 // are, anything else (a passphrase) is hashed.
@@ -89,7 +98,7 @@ func Open(dataDir string) (*Box, error) {
 		if err != nil {
 			return nil, err
 		}
-		b.Source = FromFile
+		b.Source, b.KeyFile = FromFile, path
 		return b, nil
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, err
@@ -105,7 +114,7 @@ func Open(dataDir string) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	b.Source = FromFile
+	b.Source, b.KeyFile, b.Created = FromFile, path, true
 	return b, nil
 }
 

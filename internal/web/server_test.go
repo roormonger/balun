@@ -15,6 +15,7 @@ import (
 	backend "holytranscode/internal/backend/qbit"
 	sabbackend "holytranscode/internal/backend/sab"
 	"holytranscode/internal/config"
+	"holytranscode/internal/secrets"
 	"holytranscode/internal/store"
 	"holytranscode/internal/testutil"
 	"holytranscode/internal/web"
@@ -40,7 +41,14 @@ func setupBoth(t *testing.T) (*httptest.Server, *config.Service, *testutil.FakeQ
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg, _ := config.Load(st)
+	if _, set := os.LookupEnv("SECRET_KEY"); !set {
+		t.Setenv("SECRET_KEY", "") // use a key file in the temp folder unless a test sets SECRET_KEY
+	}
+	box, err := secrets.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.LoadWithSecrets(st, box)
 	gui, err := web.New(cfg, st, backend.NewProvider(cfg), sabbackend.NewProvider(cfg), ":8081", ":8082")
 	if err != nil {
 		t.Fatal(err)
