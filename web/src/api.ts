@@ -140,7 +140,7 @@ export interface Profile {
 export interface Engine {
   workDir: string
   progress: { downloadShare: number }
-  queue: { concurrency: number; remuxConcurrency: number; failurePolicy: string }
+  queue: { concurrency: number; failurePolicy: string }
 }
 
 export interface ProfilesView {

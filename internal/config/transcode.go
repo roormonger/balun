@@ -84,11 +84,11 @@ type Profile struct {
 	Verify    Verify    `json:"verify"`
 }
 
-// Queue limits how much work runs at once. It is shared by all profiles because there is one GPU.
+// Queue limits how much work runs at once: one limit for every kind of job (encodes and
+// remuxes alike), shared by all profiles because there is one GPU.
 type Queue struct {
-	Concurrency      int    `json:"concurrency"`
-	RemuxConcurrency int    `json:"remuxConcurrency"`
-	FailurePolicy    string `json:"failurePolicy"` // fail_open | fail_closed
+	Concurrency   int    `json:"concurrency"`
+	FailurePolicy string `json:"failurePolicy"` // fail_open | fail_closed
 }
 
 // Engine is the part of the policy shared by every profile.
@@ -125,7 +125,7 @@ func DefaultEngine() Engine {
 	var e Engine
 	e.WorkDir = "/transcoded/.work"
 	e.Progress.DownloadShare = 0.90
-	e.Queue = Queue{Concurrency: 2, RemuxConcurrency: 2, FailurePolicy: "fail_open"}
+	e.Queue = Queue{Concurrency: 2, FailurePolicy: "fail_open"}
 	return e
 }
 
@@ -235,9 +235,7 @@ func (e *Engine) Validate() error {
 	case e.Progress.DownloadShare < 0.5 || e.Progress.DownloadShare > 0.98:
 		return errors.New("the download share of the progress bar must be between 50% and 98%")
 	case e.Queue.Concurrency < 1 || e.Queue.Concurrency > 8:
-		return errors.New("concurrent encodes must be between 1 and 8")
-	case e.Queue.RemuxConcurrency < 1 || e.Queue.RemuxConcurrency > 8:
-		return errors.New("concurrent remuxes must be between 1 and 8")
+		return errors.New("jobs at once must be between 1 and 8")
 	case !oneOf(e.Queue.FailurePolicy, "fail_open", "fail_closed"):
 		return errors.New("failure policy must be 'fail_open' or 'fail_closed'")
 	}

@@ -1,7 +1,6 @@
 import { NavLink, Route, Routes } from 'react-router'
 import Clients from './pages/Clients'
 import Jobs from './pages/Jobs'
-import ProfileEditor from './pages/ProfileEditor'
 import Profiles from './pages/Profiles'
 import Health from './pages/Health'
 import RequestLog from './pages/RequestLog'
@@ -41,7 +40,6 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Jobs />} />
           <Route path="/profiles" element={<Profiles />} />
-          <Route path="/profiles/:id" element={<ProfileEditor />} />
           <Route path="/clients" element={<Clients />} />
           <Route path="/log" element={<RequestLog />} />
           <Route path="/health" element={<Health />} />

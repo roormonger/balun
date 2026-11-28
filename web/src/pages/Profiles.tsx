@@ -1,15 +1,18 @@
 import { Button, Card, Chip, Description, Input, Label, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import { api, errMsg, type Engine, type PathsReport, type Profile, type ProfilesView } from '../api'
 import { Num, Pick, Section } from '../components/Form'
 import { FoldersResult } from '../components/PathChecks'
+import { ProfileModal } from '../components/ProfileModal'
 import { usePoll } from '../usePoll'
 import { ErrorAlert } from './Jobs'
 
 export default function Profiles() {
   const { data, error, setData } = usePoll<ProfilesView>('/profiles')
-  const navigate = useNavigate()
+  // The add/edit dialog: `profile` null means a new one. formKey remounts the form on each open.
+  const [modal, setModal] = useState<{ open: boolean; profile: Profile | null; key: number }>({ open: false, profile: null, key: 0 })
+  const openModal = (profile: Profile | null) => setModal((m) => ({ open: true, profile, key: m.key + 1 }))
   const [confirming, setConfirming] = useState('')
   const [busy, setBusy] = useState('')
 
@@ -38,7 +41,7 @@ export default function Profiles() {
             was downloaded with. Nothing uses the settings until the transcode pipeline is built.
           </p>
         </div>
-        <Button onPress={() => navigate('/profiles/new')}>Add profile</Button>
+        <Button onPress={() => openModal(null)}>Add profile</Button>
       </div>
 
       {data.profiles.length === 0 && (
@@ -79,7 +82,7 @@ export default function Profiles() {
               <Card.Description>{summary(p)}</Card.Description>
             </Card.Header>
             <Card.Footer className="flex gap-2">
-              <Button variant="secondary" onPress={() => navigate(`/profiles/${p.id}`)}>
+              <Button variant="secondary" onPress={() => openModal(p)}>
                 Edit
               </Button>
               {confirming === p.id ? (
@@ -100,6 +103,15 @@ export default function Profiles() {
           </Card>
         )
       })}
+
+      <ProfileModal
+        view={data}
+        onView={setData}
+        isOpen={modal.open}
+        onClose={() => setModal((m) => ({ ...m, open: false }))}
+        profile={modal.profile}
+        formKey={modal.key}
+      />
 
       <SharedSettings key={JSON.stringify(data.engine)} view={data} onView={setData} />
     </div>
@@ -165,10 +177,14 @@ function SharedSettings({ view, onView }: { view: ProfilesView; onView: (v: Prof
           another drive, each finished file is copied across first.
         </Description>
       </TextField>
-      <div className="flex flex-wrap gap-4">
-        <Num label="Encodes at once" hint="Two is a good start for one GPU." min={1} max={8} value={e.queue.concurrency} onChange={(v) => edit((c) => (c.queue.concurrency = v))} />
-        <Num label="Remuxes at once" hint="Fast copy jobs; no GPU slot." min={1} max={8} value={e.queue.remuxConcurrency} onChange={(v) => edit((c) => (c.queue.remuxConcurrency = v))} />
-      </div>
+      <Num
+        label="Jobs at once"
+        hint="How many jobs are processed at the same time, encodes and remuxes alike. Two is a good start for one GPU."
+        min={1}
+        max={8}
+        value={e.queue.concurrency}
+        onChange={(v) => edit((c) => (c.queue.concurrency = v))}
+      />
       <Pick
         label="If a transcode fails"
         value={e.queue.failurePolicy}

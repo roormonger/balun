@@ -1,0 +1,294 @@
+import { Button, Description, Input, Label, ListBox, Modal, Select, TextField, toast } from '@heroui/react'
+import { useState } from 'react'
+import { api, errMsg, type Profile, type ProfilesView } from '../api'
+import { Group, Num, Pick, Toggle } from './Form'
+
+const list = (s: string) => s.split(/[,\s]+/).filter(Boolean)
+
+// The add/edit dialog. `profile` is null for a new profile (it starts from the defaults).
+// The form is remounted (via `key` in the parent) each time the dialog opens, so it
+// always starts from the saved values.
+export function ProfileModal({
+  view,
+  onView,
+  isOpen,
+  onClose,
+  profile,
+  formKey,
+}: {
+  view: ProfilesView
+  onView: (v: ProfilesView) => void
+  isOpen: boolean
+  onClose: () => void
+  profile: Profile | null
+  formKey: number
+}) {
+  return (
+    <Modal.Backdrop isOpen={isOpen} onOpenChange={(open) => !open && onClose()} isDismissable={false}>
+      <Modal.Container scroll="inside">
+        <Modal.Dialog className="sm:max-w-2xl">
+          <Form key={formKey} view={view} onView={onView} onClose={onClose} initial={profile ?? view.defaultProfile} isNew={profile === null} />
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  )
+}
+
+function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; onView: (v: ProfilesView) => void; onClose: () => void; initial: Profile; isNew: boolean }) {
+  const [p, setP] = useState<Profile>(() => structuredClone(initial))
+  // The two list fields are edited as text and only split when saved.
+  const [exts, setExts] = useState(initial.files.extensions.join(', '))
+  const [langs, setLangs] = useState(initial.languages.keep.join(', '))
+  const [newCat, setNewCat] = useState('')
+  const [busy, setBusy] = useState('')
+
+  const edit = (fn: (c: Profile) => void) =>
+    setP((prev) => {
+      const next = structuredClone(prev)
+      fn(next)
+      return next
+    })
+
+  const current = (): Profile => ({ ...p, files: { extensions: list(exts) }, languages: { ...p.languages, keep: list(langs) } })
+
+  // Categories already taken by another profile cannot be chosen again.
+  const usedBy = new Map(view.profiles.filter((o) => o.id !== initial.id).map((o) => [o.category, o.name]))
+  const known = view.categories.includes(p.category)
+  const options = p.category && !known ? [p.category, ...view.categories] : view.categories
+
+  async function save() {
+    setBusy('save')
+    try {
+      const body = current()
+      const v = isNew ? await api<ProfilesView>('POST', '/profiles', body) : await api<ProfilesView>('PUT', `/profiles/${initial.id}`, body)
+      onView(v)
+      toast.success(`Profile “${body.name.trim()}” saved.`)
+      onClose()
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function createCategory() {
+    const name = newCat.trim()
+    setBusy('cat')
+    try {
+      const v = await api<ProfilesView>('POST', '/categories', { name })
+      onView(v)
+      edit((c) => (c.category = name))
+      setNewCat('')
+      toast.success(`Created “${name}” in qBittorrent and selected it.`)
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function resetToDefaults() {
+    const d = structuredClone(view.defaultProfile)
+    setP((c) => ({ ...d, id: c.id, name: c.name, category: c.category, paths: c.paths }))
+    setExts(d.files.extensions.join(', '))
+    setLangs(d.languages.keep.join(', '))
+  }
+
+  return (
+    <>
+      <Modal.CloseTrigger />
+      <Modal.Header>
+        <Modal.Heading>{isNew ? 'New profile' : `Edit profile: ${initial.name}`}</Modal.Heading>
+        <p className="mt-1 text-sm text-muted">
+          A job gets the settings of the profile whose category it was downloaded with. Downloads in categories without a profile are left
+          alone.
+        </p>
+      </Modal.Header>
+      <Modal.Body className="flex flex-col gap-5 p-6">
+        <Group title="Profile">
+          <TextField value={p.name} onChange={(v) => edit((c) => (c.name = v))}>
+            <Label>Name</Label>
+            <Input variant="secondary" placeholder="Movies" />
+          </TextField>
+
+          {view.categoriesError && <p className="text-sm text-danger">{view.categoriesError}</p>}
+          {options.length > 0 && (
+            <Select
+              className="max-w-xs"
+              variant="secondary"
+              placeholder="Choose a category…"
+              value={p.category || null}
+              onChange={(k) => edit((c) => (c.category = String(k)))}
+            >
+              <Label>Download category</Label>
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Description>Use the same category on the matching HolyArrs downloader.</Description>
+              <Select.Popover>
+                <ListBox disabledKeys={[...usedBy.keys()]}>
+                  {options.map((c) => (
+                    <ListBox.Item key={c} id={c} textValue={c}>
+                      {c}
+                      {usedBy.has(c) && <span className="text-muted"> (used by {usedBy.get(c)})</span>}
+                      {p.category === c && !known && <span className="text-danger"> (no longer in qBittorrent)</span>}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          )}
+          {view.connected && view.categories.length === 0 && <p className="text-sm text-muted">qBittorrent has no categories yet. Create one below.</p>}
+          {view.connected && (
+            <div className="flex items-end gap-2">
+              <TextField className="max-w-xs flex-1" value={newCat} onChange={setNewCat}>
+                <Label>Or create a new category in qBittorrent</Label>
+                <Input variant="secondary" placeholder="movies" />
+              </TextField>
+              <Button variant="secondary" isPending={busy === 'cat'} isDisabled={!newCat.trim()} onPress={createCategory}>
+                Create and use
+              </Button>
+            </div>
+          )}
+        </Group>
+
+        <Group title="Files and languages" description="Which files in a job get processed, and which audio and subtitle tracks stay.">
+          <TextField value={exts} onChange={setExts}>
+            <Label>File types to process</Label>
+            <Input variant="secondary" placeholder="mkv, mp4, m4v, avi, ts" />
+            <Description>Other files in a job (samples, extras, text files) are left alone.</Description>
+          </TextField>
+          <TextField value={langs} onChange={setLangs}>
+            <Label>Languages to keep</Label>
+            <Input variant="secondary" placeholder="eng, und" />
+            <Description>Three-letter codes. “und” keeps tracks with no language tag.</Description>
+          </TextField>
+          <Toggle
+            label="If no track matches, keep all tracks"
+            description="So a foreign film without an English track is not left silent."
+            on={p.languages.keepAllIfNoMatch}
+            onChange={(v) => edit((c) => (c.languages.keepAllIfNoMatch = v))}
+          />
+        </Group>
+
+        <Group
+          title="Video"
+          description="HEVC through the NVIDIA encoder. SDR is encoded at 8-bit and HDR10 at 10-bit with its colour data kept. Dolby Vision files are skipped and imported as they are."
+        >
+          <div className="flex flex-wrap gap-4">
+            <Num label="Quality (QP)" hint="Lower is better and bigger. 22 is the current setting." min={10} max={40} value={p.video.qp} onChange={(v) => edit((c) => (c.video.qp = v))} />
+            <Pick
+              label="Encoder preset"
+              hint="p1 fastest, p7 best quality."
+              value={p.video.preset}
+              options={['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].map((x) => ({ id: x, label: x }))}
+              onChange={(v) => edit((c) => (c.video.preset = v))}
+            />
+          </div>
+          <Pick
+            label="Files that are already HEVC"
+            hint="Copy keeps the video and still applies the language strip and stereo track."
+            value={p.video.hevcSource}
+            options={[
+              { id: 'copy', label: 'Copy the video, apply the other changes' },
+              { id: 'skip', label: 'Skip them entirely' },
+            ]}
+            onChange={(v) => edit((c) => (c.video.hevcSource = v))}
+          />
+          <Num
+            label="Re-encode HEVC above (Mbps)"
+            hint="0 means never. Set it to shrink very large HEVC remuxes."
+            min={0}
+            max={500}
+            value={p.video.hevcReencodeAboveMbps}
+            onChange={(v) => edit((c) => (c.video.hevcReencodeAboveMbps = v))}
+          />
+        </Group>
+
+        <Group title="Stereo audio track" description="An extra English stereo track so clients on stereo systems never make your media server transcode.">
+          <Toggle label="Add a stereo AAC track" on={p.stereo.enabled} onChange={(v) => edit((c) => (c.stereo.enabled = v))} />
+          {p.stereo.enabled && (
+            <>
+              <TextField value={p.stereo.title} onChange={(v) => edit((c) => (c.stereo.title = v))}>
+                <Label>Track title</Label>
+                <Input variant="secondary" />
+              </TextField>
+              <div className="flex flex-wrap gap-4">
+                <Num label="Bitrate (kbps)" min={64} max={640} value={p.stereo.bitrateK} onChange={(v) => edit((c) => (c.stereo.bitrateK = v))} />
+                <Pick
+                  label="Downmix"
+                  value={p.stereo.downmix}
+                  options={[
+                    { id: 'dialogue_boost', label: 'Dialogue boost' },
+                    { id: 'plain', label: 'Plain' },
+                  ]}
+                  onChange={(v) => edit((c) => (c.stereo.downmix = v))}
+                />
+              </div>
+              <Toggle
+                label="Make it the default track"
+                description="Clients that follow the default flag will pick it."
+                on={p.stereo.makeDefault}
+                onChange={(v) => edit((c) => (c.stereo.makeDefault = v))}
+              />
+              <Toggle
+                label="Put it first in the track list"
+                description="Some clients ignore the flag and take the first track."
+                on={p.stereo.placeFirst}
+                onChange={(v) => edit((c) => (c.stereo.placeFirst = v))}
+              />
+              <Toggle
+                label="Skip if an English stereo track already exists"
+                on={p.stereo.skipIfEnglishExists}
+                onChange={(v) => edit((c) => (c.stereo.skipIfEnglishExists = v))}
+              />
+            </>
+          )}
+        </Group>
+
+        <Group title="Safety">
+          <Pick
+            label="Check the output by decoding it"
+            hint="A full decode is the most thorough and uses the GPU decoder, so it is fast."
+            value={p.verify.fullDecode}
+            options={[
+              { id: 'full', label: 'Full decode' },
+              { id: 'sample', label: 'Sample three short windows' },
+              { id: 'off', label: 'Off' },
+            ]}
+            onChange={(v) => edit((c) => (c.verify.fullDecode = v))}
+          />
+        </Group>
+
+        <Group
+          title="Output folder"
+          description="As this app's container sees it (mount it in Docker). Finished files go here, and HolyArrs must be able to read it too. The working folder is shared by all profiles and is set under Shared settings."
+        >
+          <TextField value={p.paths.outputDir} onChange={(v) => edit((c) => (c.paths.outputDir = v))}>
+            <Label>Output folder</Label>
+            <Input variant="secondary" placeholder="/transcoded/movies" />
+            <Description>Read-write mount. Keep it on the same drive as your library so HolyArrs can hardlink from it.</Description>
+          </TextField>
+          <TextField value={p.paths.reportedOutputDir} onChange={(v) => edit((c) => (c.paths.reportedOutputDir = v))}>
+            <Label>Output folder as HolyArrs sees it (optional)</Label>
+            <Input variant="secondary" placeholder="same as the output folder" />
+            <Description>Leave blank when HolyArrs mounts the output folder at the same path as this app.</Description>
+          </TextField>
+        </Group>
+      </Modal.Body>
+      <Modal.Footer>
+        <Button variant="ghost" className="mr-auto" isDisabled={busy !== ''} onPress={resetToDefaults}>
+          Reset settings to defaults
+        </Button>
+        <Button slot="close" variant="secondary" isDisabled={busy === 'save'}>
+          Cancel
+        </Button>
+        <Button isPending={busy === 'save'} onPress={save}>
+          {isNew ? 'Add profile' : 'Save changes'}
+        </Button>
+      </Modal.Footer>
+    </>
+  )
+}

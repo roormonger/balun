@@ -67,3 +67,16 @@ export function Pick({ label, hint, value, options, onChange }: { label: string;
     </Select>
   )
 }
+
+// A flat group of fields with a heading, for use inside a modal (where nested cards look heavy).
+export function Group({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-4 border-t border-separator pt-5 first:border-t-0 first:pt-0">
+      <div>
+        <h3 className="text-base font-semibold">{title}</h3>
+        {description && <p className="text-sm text-muted">{description}</p>}
+      </div>
+      {children}
+    </section>
+  )
+}

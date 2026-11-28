@@ -168,7 +168,7 @@ func TestMigrationFromSinglePolicy(t *testing.T) {
 		"paths":    map[string]any{"outputDir": "/out", "workDir": "/scratch", "reportedOutputDir": "/media/out"},
 		"video":    map[string]any{"qp": 30},
 		"progress": map[string]any{"downloadShare": 0.8},
-		"queue":    map[string]any{"concurrency": 3, "remuxConcurrency": 2, "failurePolicy": "fail_closed"},
+		"queue":    map[string]any{"concurrency": 3, "failurePolicy": "fail_closed"},
 	})
 	cfg, err := config.Load(st)
 	if err != nil {
