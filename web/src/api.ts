@@ -267,3 +267,11 @@ export interface EnqueueResult {
   queued: number
   skipped: { path: string; reason: string }[]
 }
+
+export interface JobEvent {
+  id: number
+  ts: number
+  level: 'info' | 'warn' | 'error'
+  stage: string
+  message: string
+}

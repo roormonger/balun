@@ -55,6 +55,15 @@ var migrations = []string{
 		finished     INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX manual_jobs_status ON manual_jobs(status);`,
+	`CREATE TABLE job_events (
+		id      INTEGER PRIMARY KEY AUTOINCREMENT,
+		job_key TEXT NOT NULL,
+		ts      INTEGER NOT NULL,
+		level   TEXT NOT NULL,
+		stage   TEXT NOT NULL,
+		message TEXT NOT NULL
+	);
+	CREATE INDEX job_events_key ON job_events(job_key, id);`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

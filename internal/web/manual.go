@@ -67,6 +67,20 @@ func (s *Server) enqueueManual(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) logManual(w http.ResponseWriter, r *http.Request) {
+	id, ok := jobID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad job id")
+		return
+	}
+	events, err := s.manual.Log(id)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
 func (s *Server) cancelManual(w http.ResponseWriter, r *http.Request) {
 	id, ok := jobID(r)
 	if !ok {

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { api, errMsg, formatBytes, type ManualJob, type ManualJobsResponse, type ManualStatus, type Profile } from '../api'
 import { usePoll } from '../usePoll'
 import { ErrorAlert } from '../pages/Jobs'
+import { JobLogModal } from './JobLogModal'
 import { ManualJobModal } from './ManualJobModal'
 
 const statusColor: Record<ManualStatus, 'default' | 'accent' | 'success' | 'warning' | 'danger'> = {
@@ -28,6 +29,7 @@ export function ManualJobs({ profiles }: { profiles: Profile[] }) {
   const { data, error, setData, reload } = usePoll<ManualJobsResponse>('/manual/jobs', 2000)
   const [modal, setModal] = useState({ open: false, key: 0 })
   const [busy, setBusy] = useState('')
+  const [logJob, setLogJob] = useState<ManualJob | null>(null)
 
   async function act(key: string, method: string, path: string) {
     setBusy(key)
@@ -126,6 +128,9 @@ export function ManualJobs({ profiles }: { profiles: Profile[] }) {
                     </Table.Cell>
                     <Table.Cell>
                       <div className="flex gap-1">
+                        <Button size="sm" variant="ghost" onPress={() => setLogJob(j)}>
+                          Log
+                        </Button>
                         {(j.status === 'queued' || j.status === 'running') && (
                           <Button size="sm" variant="secondary" isPending={busy === `c${j.id}`} onPress={() => act(`c${j.id}`, 'POST', `/manual/jobs/${j.id}/cancel`)}>
                             Cancel
@@ -150,6 +155,8 @@ export function ManualJobs({ profiles }: { profiles: Profile[] }) {
           </Table.ScrollContainer>
         </Table>
       )}
+
+      <JobLogModal job={logJob} onClose={() => setLogJob(null)} />
 
       <ManualJobModal
         isOpen={modal.open}

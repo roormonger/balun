@@ -259,3 +259,7 @@ Idea from the user: queue one-off jobs from the Jobs page. Pick a file or folder
 
 - Built together with the real pipeline (probe, plan, ffmpeg, verify), so manual jobs are the first way to try the transcoding for real, before HolyArrs is involved.
 - The picker lists folders and video files only, read-only, and can see whatever this app's container can see.
+
+## 20. Per-item processing log
+
+Idea from the user: a logging system that records each item's processing flow. Built as a per-job event log stored with the job (what was found, what was planned, the exact ffmpeg command, progress, verification, publishing, errors with ffmpeg's own words), viewable from the Jobs page and copyable for bug reports. Automated jobs will use the same log.

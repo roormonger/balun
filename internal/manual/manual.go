@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -86,6 +87,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			if err := m.st.UpdateManualJob(j); err != nil {
 				return err
 			}
+			m.logf(j.ID, store.LevelWarn, "queue", "the app stopped while this job was running; it starts over")
 		}
 	}
 	m.pool.Start(ctx)
@@ -104,6 +106,19 @@ func (m *Manager) Stop() { m.pool.Stop() }
 func (m *Manager) Kick() { m.pool.Kick() }
 
 func taskID(id int64) string { return "manual-" + strconv.FormatInt(id, 10) }
+
+// logf adds a line to a job's processing log.
+func (m *Manager) logf(id int64, level, stage, format string, args ...any) {
+	_ = m.st.AddJobEvent(taskID(id), level, stage, fmt.Sprintf(format, args...))
+}
+
+// Log returns a job's processing log, oldest line first.
+func (m *Manager) Log(id int64) ([]store.JobEvent, error) {
+	if _, err := m.st.GetManualJob(id); err != nil {
+		return nil, err
+	}
+	return m.st.ListJobEvents(taskID(id))
+}
 
 func (m *Manager) submit(id int64) {
 	m.pool.Submit(sched.Task{ID: taskID(id), Priority: sched.PriorityManual, Run: func(ctx context.Context) { m.run(ctx, id) }})
@@ -312,6 +327,11 @@ func (m *Manager) Enqueue(req EnqueueRequest) (EnqueueResult, error) {
 		if err := m.st.AddManualJob(&j); err != nil {
 			return res, err
 		}
+		where := "the result goes to " + destination(j)
+		if j.Mode == ModeReplace {
+			where = "the original will be replaced by " + destination(j)
+		}
+		m.logf(j.ID, store.LevelInfo, "queue", "queued from %s with the %q profile; %s", f.Path, p.Name, where)
 		m.submit(j.ID)
 		res.Queued++
 	}
@@ -337,6 +357,22 @@ func destination(j store.ManualJob) string {
 
 func (m *Manager) finish(j store.ManualJob, status, note string) {
 	j.Status, j.Note, j.Finished = status, note, time.Now().UnixMilli()
+	level := store.LevelInfo
+	switch status {
+	case store.JobFailed:
+		level = store.LevelError
+	case store.JobCancelled:
+		level = store.LevelWarn
+	}
+	msg := status
+	if note != "" {
+		msg += ": " + note
+	}
+	if j.Started > 0 {
+		msg += fmt.Sprintf(" (took %s)", (time.Duration(j.Finished-j.Started) * time.Millisecond).Round(time.Second))
+	}
+	m.logf(j.ID, level, "result", "%s", msg)
+	log.Printf("manual job %d (%s): %s", j.ID, filepath.Base(j.SrcPath), msg)
 	if err := m.st.UpdateManualJob(j); err != nil {
 		fmt.Fprintf(os.Stderr, "manual job %d: could not save its result: %v\n", j.ID, err)
 	}
@@ -378,6 +414,8 @@ func (m *Manager) run(ctx context.Context, id int64) {
 
 	workDir := m.cfg.Engine().WorkDir
 	jobDir := filepath.Join(workDir, "manual-"+strconv.FormatInt(id, 10))
+	m.logf(id, store.LevelInfo, "queue", "started after waiting %s; working in %s",
+		(time.Duration(j.Started-j.Created) * time.Millisecond).Round(time.Second), jobDir)
 	m.mu.Lock()
 	m.jobDirs[id] = jobDir
 	m.mu.Unlock()
@@ -385,9 +423,12 @@ func (m *Manager) run(ctx context.Context, id int64) {
 	res, err := pipeline.Process(ctx, m.tools, pipeline.Request{
 		Src: j.SrcPath, JobDir: jobDir, Profile: prof, Opt: m.opt,
 		OnProgress: func(f float64, stage string) { m.setLive(id, f, stage) },
+		Log:        func(level, stage, msg string) { m.logf(id, level, stage, "%s", msg) },
 	})
-	if lines, err := json.Marshal(res.Plan.Describe()); err == nil {
-		j.Plan = string(lines)
+	if res.OutName != "" || res.Skipped { // a plan was made (the probe did not fail)
+		if lines, err := json.Marshal(res.Plan.Describe()); err == nil {
+			j.Plan = string(lines)
+		}
 	}
 	j.SrcSize = res.SrcSize
 
@@ -399,6 +440,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 		if byUser {
 			m.finish(j, store.JobCancelled, "cancelled")
 		} else { // the app is stopping: leave the job as running, it starts over next time
+			m.logf(id, store.LevelWarn, "queue", "the app is stopping; this job starts over next time")
 			m.mu.Lock()
 			delete(m.live, id)
 			m.mu.Unlock()
@@ -410,6 +452,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 		m.finish(j, store.JobSkipped, pipeline.SkipText(res.SkipReason))
 	default:
 		defer os.RemoveAll(jobDir)
+		m.logf(id, store.LevelInfo, "publish", "saving the result to %s", dest)
 		if err := moveFile(res.TempPath, dest); err != nil {
 			m.finish(j, store.JobFailed, "the result could not be saved: "+err.Error())
 			return
@@ -419,7 +462,11 @@ func (m *Manager) run(ctx context.Context, id int64) {
 		if j.Mode == ModeReplace && dest != j.SrcPath {
 			if err := os.Remove(j.SrcPath); err != nil {
 				note = "the result was saved, but the original could not be deleted: " + err.Error()
+			} else {
+				m.logf(id, store.LevelInfo, "publish", "deleted the original %s", j.SrcPath)
 			}
+		} else if j.Mode == ModeReplace {
+			m.logf(id, store.LevelInfo, "publish", "the new file replaced the original in place")
 		}
 		m.finish(j, store.JobDone, note)
 	}
@@ -511,8 +558,9 @@ func (m *Manager) Cancel(id int64) error {
 	switch j.Status {
 	case store.JobQueued:
 		m.pool.Cancel(taskID(id))
-		m.finish(j, store.JobCancelled, "cancelled")
+		m.finish(j, store.JobCancelled, "cancelled while waiting")
 	case store.JobRunning:
+		m.logf(id, store.LevelWarn, "queue", "cancel requested")
 		m.mu.Lock()
 		m.cancelled[id] = true
 		m.mu.Unlock()
@@ -536,6 +584,7 @@ func (m *Manager) Retry(id int64) error {
 	if err := m.st.UpdateManualJob(j); err != nil {
 		return err
 	}
+	m.logf(id, store.LevelInfo, "queue", "queued again (retry)")
 	m.submit(id)
 	return nil
 }
@@ -552,8 +601,20 @@ func (m *Manager) Remove(id int64) error {
 	case store.JobQueued:
 		m.pool.Cancel(taskID(id))
 	}
+	_ = m.st.DeleteJobEvents(taskID(id))
 	return m.st.DeleteManualJob(id)
 }
 
 // ClearFinished removes every job that is no longer queued or running.
-func (m *Manager) ClearFinished() (int64, error) { return m.st.DeleteFinishedManualJobs() }
+func (m *Manager) ClearFinished() (int64, error) {
+	jobs, err := m.st.ListManualJobs()
+	if err != nil {
+		return 0, err
+	}
+	for _, j := range jobs {
+		if j.Status != store.JobQueued && j.Status != store.JobRunning {
+			_ = m.st.DeleteJobEvents(taskID(j.ID))
+		}
+	}
+	return m.st.DeleteFinishedManualJobs()
+}

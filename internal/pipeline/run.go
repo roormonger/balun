@@ -38,7 +38,11 @@ func (t *tailBuffer) String() string {
 }
 
 // lastLines keeps the final few non-empty lines of ffmpeg's stderr.
-func lastLines(s string, n int) string {
+func lastLines(s string, n int, sep ...string) string {
+	joiner := " | "
+	if len(sep) > 0 {
+		joiner = sep[0]
+	}
 	var lines []string
 	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", ""), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
@@ -48,8 +52,16 @@ func lastLines(s string, n int) string {
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
-	return strings.Join(lines, " | ")
+	return strings.Join(lines, joiner)
 }
+
+// runError is an ffmpeg failure: msg is the short explanation and tail the last lines it printed.
+type runError struct {
+	msg  string
+	tail string
+}
+
+func (e *runError) Error() string { return e.msg }
 
 // runFFmpeg runs ffmpeg with the given arguments (which must include "-progress pipe:1")
 // and reports the fraction done (0..1) while it runs, judged by the output timestamp
@@ -86,11 +98,12 @@ func runFFmpeg(ctx context.Context, ffmpegPath string, args []string, durationSe
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		msg := ffmpeg.Explain(stderr.String())
+		tail := stderr.String()
+		msg := ffmpeg.Explain(tail)
 		if msg == "" {
 			msg = err.Error()
 		}
-		return errors.New(msg)
+		return &runError{msg: msg, tail: lastLines(tail, 12, "\n")}
 	}
 	return nil
 }

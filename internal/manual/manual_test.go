@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +178,33 @@ func TestOutputModeMirrorsFolderStructure(t *testing.T) {
 			t.Fatalf("missing output %s", want)
 		}
 	}
+	// every job has its processing flow in its log
+	for _, j := range jobs {
+		ev, err := e.m.Log(j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stages := map[string]bool{}
+		var all strings.Builder
+		for _, x := range ev {
+			stages[x.Stage] = true
+			all.WriteString(x.Message + "\n")
+			if x.Level == store.LevelError {
+				t.Fatalf("job %d logged an error: %+v", j.ID, x)
+			}
+		}
+		for _, want := range []string{"queue", "probe", "plan", "encode", "verify", "publish", "result"} {
+			if !stages[want] {
+				t.Fatalf("job %d: no %q line in its log:\n%s", j.ID, want, all.String())
+			}
+		}
+		for _, want := range []string{"queued from", "h264 640x360", "new stereo AAC track", "ffmpeg -hide_banner", "libx265", "passed:", "saving the result to", "done"} {
+			if !strings.Contains(all.String(), want) {
+				t.Fatalf("job %d: its log lacks %q:\n%s", j.ID, want, all.String())
+			}
+		}
+	}
+
 	// originals are untouched, and no work folders are left behind
 	if _, err := os.Stat(filepath.Join(tree, "Season 1", "Show.S01E01.1080p.x264-GRP.mkv")); err != nil {
 		t.Fatal("the original was touched")
@@ -243,17 +271,33 @@ func TestFailuresCancelRetryAndLimit(t *testing.T) {
 	if jobs[0].Status != store.JobFailed || jobs[0].Note == "" {
 		t.Fatalf("junk: %+v", jobs[0])
 	}
+	if ev, _ := e.m.Log(jobs[0].ID); len(ev) < 3 || ev[len(ev)-1].Level != store.LevelError || ev[len(ev)-1].Stage != "result" {
+		t.Fatalf("a failed job's log ends with the error: %+v", ev)
+	}
+	if len(jobs[0].PlanText) != 0 {
+		t.Fatalf("a file that could not be read has no plan: %v", jobs[0].PlanText)
+	}
+	junkID := jobs[0].ID
 	if err := e.m.Retry(jobs[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if jobs = e.waitIdle(t); jobs[0].Status != store.JobFailed {
 		t.Fatalf("retry of junk: %+v", jobs[0])
 	}
+	if ev, _ := e.m.Log(junkID); !strings.Contains(joinMessages(ev), "queued again (retry)") {
+		t.Fatalf("the retry is in the log: %+v", ev)
+	}
 	if err := e.m.Remove(jobs[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if jobs, _ = e.m.List(); len(jobs) != 0 {
 		t.Fatalf("remove: %+v", jobs)
+	}
+	if ev, _ := e.st.ListJobEvents("manual-" + strconv.FormatInt(junkID, 10)); len(ev) != 0 {
+		t.Fatalf("removing a job removes its log: %+v", ev)
+	}
+	if _, err := e.m.Log(junkID); err == nil {
+		t.Fatal("the log of a removed job should not be found")
 	}
 
 	// with a limit of 1, two good files run one after the other; a queued one can be cancelled
@@ -299,6 +343,14 @@ func TestFailuresCancelRetryAndLimit(t *testing.T) {
 	if n, err := e.m.ClearFinished(); err != nil || n == 0 {
 		t.Fatalf("clear: %d %v", n, err)
 	}
+}
+
+func joinMessages(ev []store.JobEvent) string {
+	var b strings.Builder
+	for _, x := range ev {
+		b.WriteString(x.Message + "\n")
+	}
+	return b.String()
 }
 
 func TestQueueSurvivesARestart(t *testing.T) {

@@ -116,6 +116,16 @@ func TestManualJobsThroughTheAPI(t *testing.T) {
 		t.Fatalf("the result is not where the folder structure says: %v", err)
 	}
 
+	// the job's log is served, and tells the whole story
+	id0 := int64(job["id"].(float64))
+	code, lg := call(t, "GET", api+"/manual/jobs/"+itoa(id0)+"/log", nil)
+	if code != 200 || !strings.Contains(lg["_raw"].(string), "ffmpeg finished") || !strings.Contains(lg["_raw"].(string), "passed:") {
+		t.Fatalf("log: %d %v", code, lg["_raw"])
+	}
+	if code, _ := call(t, "GET", api+"/manual/jobs/99999/log", nil); code != 404 {
+		t.Fatalf("log of a missing job: %d", code)
+	}
+
 	// finished jobs can be removed and cleared
 	id := int64(job["id"].(float64))
 	_, l := call(t, "GET", api+"/manual/jobs", nil)

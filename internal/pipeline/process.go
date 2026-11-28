@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"holytranscode/internal/config"
 	"holytranscode/internal/ffmpeg"
 	"holytranscode/internal/fsutil"
+	"holytranscode/internal/store"
 )
 
 // Request is one file to process.
@@ -22,6 +25,9 @@ type Request struct {
 	Opt     Options
 	// OnProgress reports the overall fraction done (0..1) and the current stage.
 	OnProgress func(frac float64, stage string)
+	// Log receives the processing flow, one line at a time (optional). Levels are the
+	// store.Level* constants.
+	Log func(level, stage, msg string)
 }
 
 // Result is what Process produced.
@@ -43,30 +49,96 @@ func (r Request) progress(f float64, stage string) {
 	}
 }
 
+func (r Request) log(level, stage, format string, args ...any) {
+	if r.Log != nil {
+		r.Log(level, stage, fmt.Sprintf(format, args...))
+	}
+}
+
+// describeSource is a one-line summary of what ffprobe found.
+func describeSource(info *ffmpeg.Info) string {
+	parts := []string{info.Container, formatDuration(info.Duration)}
+	if v := info.MainVideo(); v != nil {
+		d := fmt.Sprintf("video %s %dx%d %d-bit", v.Codec, v.Width, v.Height, v.BitDepth)
+		switch {
+		case v.DolbyVision:
+			d += " Dolby Vision"
+		case v.HDR10():
+			d += " HDR10"
+		}
+		parts = append(parts, d)
+	}
+	var au []string
+	for _, a := range info.Audio() {
+		au = append(au, fmt.Sprintf("%s %dch %s", a.Lang, a.Channels, a.Codec))
+	}
+	if len(au) > 0 {
+		parts = append(parts, "audio: "+strings.Join(au, ", "))
+	}
+	if n := len(info.Subtitles()); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d subtitle track%s", n, map[bool]string{true: "", false: "s"}[n == 1]))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatDuration(sec float64) string {
+	d := time.Duration(sec * float64(time.Second)).Round(time.Second)
+	h, m, s := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh%02dm%02ds", h, m, s)
+	case m > 0:
+		return fmt.Sprintf("%dm%02ds", m, s)
+	}
+	return fmt.Sprintf("%ds", s)
+}
+
+// quoteArgs renders a command line for the log, quoting what needs it.
+func quoteArgs(name string, args []string) string {
+	parts := []string{name}
+	for _, a := range args {
+		if a == "" || strings.ContainsAny(a, " \t\"'|()&;*") {
+			a = strconv.Quote(a)
+		}
+		parts = append(parts, a)
+	}
+	return strings.Join(parts, " ")
+}
+
 // Process probes, plans, encodes and verifies one file. It writes only inside JobDir.
 // A skipped file (Dolby Vision, nothing to change, ...) returns Skipped with no output.
 func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, error) {
 	var res Result
 	st, err := os.Stat(req.Src)
 	if err != nil {
+		req.log(store.LevelError, "probe", "cannot read the source file: %v", err)
 		return res, fmt.Errorf("cannot read the source file: %w", err)
 	}
 	res.SrcSize = st.Size()
 
 	req.progress(0, "probing")
+	req.log(store.LevelInfo, "probe", "reading %s (%s)", filepath.Base(req.Src), humanBytes(res.SrcSize))
 	info, err := tools.Probe(ctx, req.Src)
 	if err != nil {
+		req.log(store.LevelError, "probe", "%v", err)
 		return res, err
 	}
+	req.log(store.LevelInfo, "probe", "%s", describeSource(info))
+
 	plan := MakePlan(info, req.Profile)
 	res.Plan = plan
+	for _, l := range plan.Describe() {
+		req.log(store.LevelInfo, "plan", "%s", l)
+	}
 	if plan.Skip {
 		res.Skipped, res.SkipReason = true, plan.SkipReason
 		return res, nil
 	}
 	res.OutName = OutputName(req.Src)
+	req.log(store.LevelInfo, "plan", "output file name: %s", res.OutName)
 
 	if err := os.MkdirAll(req.JobDir, 0o755); err != nil {
+		req.log(store.LevelError, "encode", "cannot create the working folder %s: %v", req.JobDir, err)
 		return res, fmt.Errorf("cannot create the working folder: %w", err)
 	}
 	fail := func(err error) (Result, error) {
@@ -74,7 +146,9 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		return res, err
 	}
 	if free := fsutil.Stat(req.JobDir).FreeBytes; free >= 0 && free < res.SrcSize {
-		return fail(fmt.Errorf("not enough free space in the working folder (needs about %s, has %s)", humanBytes(res.SrcSize), humanBytes(free)))
+		err := fmt.Errorf("not enough free space in the working folder (needs about %s, has %s)", humanBytes(res.SrcSize), humanBytes(free))
+		req.log(store.LevelError, "encode", "%v", err)
+		return fail(err)
 	}
 
 	dst := filepath.Join(req.JobDir, res.OutName)
@@ -82,44 +156,101 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	run := func(hw bool) error {
 		opt := req.Opt
 		opt.HWDecode = hw
-		return runFFmpeg(ctx, tools.FFmpeg, BuildArgs(req.Src, dst, plan, req.Profile, opt), info.Duration, func(f float64) {
+		args := BuildArgs(req.Src, dst, plan, req.Profile, opt)
+		req.log(store.LevelInfo, "encode", "%s", quoteArgs("ffmpeg", args))
+		began := time.Now()
+		mark := 0.25
+		err := runFFmpeg(ctx, tools.FFmpeg, args, info.Duration, func(f float64) {
 			req.progress(f*encodeFrac, "encoding")
+			if f >= mark && mark < 1 {
+				el := time.Since(began)
+				speed := ""
+				if el > 0 {
+					speed = fmt.Sprintf(", %.1f× real time", f*info.Duration/el.Seconds())
+				}
+				req.log(store.LevelInfo, "encode", "%.0f%% done after %s%s", mark*100, el.Round(time.Second), speed)
+				mark += 0.25
+			}
 		})
+		if err == nil {
+			el := time.Since(began).Round(time.Second)
+			req.log(store.LevelInfo, "encode", "ffmpeg finished in %s", el)
+		}
+		return err
 	}
 	started := time.Now()
 	res.UsedHWDecode = req.Opt.HWDecode && req.Opt.Encoder != EncoderSoftware && plan.Video.Encode
+	switch {
+	case !plan.Video.Encode:
+		req.log(store.LevelInfo, "encode", "the video is copied, not re-encoded")
+	case req.Opt.Encoder == EncoderSoftware:
+		req.log(store.LevelWarn, "encode", "using the software encoder (libx265), not the GPU: for development only")
+	case res.UsedHWDecode:
+		req.log(store.LevelInfo, "encode", "decoding with CUDA, encoding with NVENC")
+	default:
+		req.log(store.LevelInfo, "encode", "decoding in software, encoding with NVENC")
+	}
 	req.progress(0, "encoding")
 	err = run(res.UsedHWDecode)
 	if err != nil && res.UsedHWDecode && ctx.Err() == nil && time.Since(started) < 90*time.Second {
 		// CUDA decoding fails on some sources (old codecs, odd 10-bit): try software decoding once.
+		req.log(store.LevelWarn, "encode", "CUDA decoding failed after %s: %v", time.Since(started).Round(time.Second), err)
+		req.log(store.LevelWarn, "encode", "trying again with software decoding")
 		_ = os.Remove(dst)
 		res.UsedHWDecode = false
 		err = run(false)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
+			req.log(store.LevelWarn, "encode", "stopped")
 			_ = os.RemoveAll(req.JobDir)
 			return res, ctx.Err()
 		}
+		var re *runError
+		if errors.As(err, &re) {
+			for _, l := range strings.Split(re.tail, "\n") {
+				if l = strings.TrimSpace(l); l != "" {
+					req.log(store.LevelError, "encode", "ffmpeg: %s", l)
+				}
+			}
+		}
+		req.log(store.LevelError, "encode", "ffmpeg failed: %v", err)
 		return fail(fmt.Errorf("ffmpeg failed: %w", err))
 	}
 
 	req.progress(encodeFrac, "verifying")
+	req.log(store.LevelInfo, "verify", "checking the result (decode mode: %s)", req.Profile.Verify.FullDecode)
 	if err := verify(ctx, tools, info, res.SrcSize, dst, plan, req.Profile, req.Opt, func(f float64) {
 		req.progress(encodeFrac+(1-encodeFrac)*f, "verifying")
 	}); err != nil {
 		if ctx.Err() != nil {
+			req.log(store.LevelWarn, "verify", "stopped")
 			_ = os.RemoveAll(req.JobDir)
 			return res, ctx.Err()
 		}
+		req.log(store.LevelError, "verify", "the result failed its checks: %v", err)
 		return fail(err)
 	}
-	if out, err := os.Stat(dst); err == nil {
-		res.OutSize = out.Size()
-	} else {
+	out, err := os.Stat(dst)
+	if err != nil {
+		req.log(store.LevelError, "verify", "the result file is missing")
 		return fail(errors.New("the result file is missing"))
 	}
+	res.OutSize = out.Size()
+	req.log(store.LevelInfo, "verify", "passed: duration, tracks, codec, size (%s, %s) and decode all check out",
+		humanBytes(res.OutSize), savedText(res.SrcSize, res.OutSize))
 	res.TempPath = dst
 	req.progress(1, "done")
 	return res, nil
+}
+
+func savedText(src, out int64) string {
+	if src <= 0 {
+		return "size unknown"
+	}
+	pct := int((1 - float64(out)/float64(src)) * 100)
+	if pct >= 0 {
+		return fmt.Sprintf("%d%% smaller", pct)
+	}
+	return fmt.Sprintf("%d%% larger", -pct)
 }

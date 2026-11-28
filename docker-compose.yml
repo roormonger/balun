@@ -4,6 +4,7 @@ services:
     image: ghcr.io/roormonger/holy-transcode:latest
     container_name: holy-transcode
     restart: unless-stopped
+    runtime: nvidia
     ports:
       - "8080:8080"   # web GUI
       - "8081:8081"   # emulated qBittorrent (point HolyArrs torrent downloaders here)
@@ -13,14 +14,5 @@ services:
       - /path/to/downloads:/downloads:ro
       - /path/to/transcoded:/transcoded
       - /path/to/scratch:/work
-    # NVIDIA GPU (needs the NVIDIA container toolkit on the host)
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu, video, compute, utility]
-
 volumes:
   holy-transcode-data:
