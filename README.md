@@ -99,3 +99,9 @@ GPU access (the `deploy.resources.reservations.devices` block in `docker-compose
 `--gpus all` with `docker run`). The Health page checks the ffmpeg build and has a
 "Test the GPU" button that encodes 8-bit and 10-bit clips with NVENC and decodes one with
 NVDEC. Outside Docker, set `FFMPEG_PATH` / `FFPROBE_PATH` if the programs are not on PATH.
+
+## Manual jobs
+
+The Jobs page has a Manual jobs section: pick files or folders, a profile and an output folder (or replace the originals) and the app transcodes them with the same pipeline as automated jobs. They share the "jobs at once" limit; automated jobs go first when a slot frees up. Handy for trying a profile on a real file.
+
+On a development machine without an NVIDIA GPU, run with `ENCODER=software` to encode with libx265 instead (slow, but it exercises everything else). `HWDECODE=off` skips CUDA decoding.

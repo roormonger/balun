@@ -35,6 +35,26 @@ var migrations = []string{
 		detail TEXT NOT NULL DEFAULT ''
 	);
 	CREATE INDEX requests_path ON requests(method, path);`,
+	`CREATE TABLE manual_jobs (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		batch        TEXT NOT NULL,
+		src_path     TEXT NOT NULL,
+		rel_dir      TEXT NOT NULL DEFAULT '',
+		profile_name TEXT NOT NULL,
+		profile_json TEXT NOT NULL,
+		mode         TEXT NOT NULL,
+		out_dir      TEXT NOT NULL DEFAULT '',
+		status       TEXT NOT NULL,
+		note         TEXT NOT NULL DEFAULT '',
+		plan         TEXT NOT NULL DEFAULT '',
+		out_path     TEXT NOT NULL DEFAULT '',
+		src_size     INTEGER NOT NULL DEFAULT 0,
+		out_size     INTEGER NOT NULL DEFAULT 0,
+		created      INTEGER NOT NULL,
+		started      INTEGER NOT NULL DEFAULT 0,
+		finished     INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX manual_jobs_status ON manual_jobs(status);`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

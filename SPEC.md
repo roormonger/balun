@@ -260,6 +260,17 @@ UNVERIFIED and to test first: whether HolyArrs imports on `uploading`/`stalledUP
 
 ## 7. Media pipeline
 
+> **Update (built: pipeline and manual jobs).** The pipeline below exists as `internal/pipeline` (plan, ffmpeg run, verify) and is exercised by manual jobs (section 7.4). Where it differs from the text: CUDA decoding is used without `-hwaccel_output_format cuda` (frames come back to system memory and the pixel format is converted in software before NVENC), which is slower than a full GPU path but avoids filter-format problems (revisit with `scale_cuda` once measured); the CUDA-decode retry-in-software happens for any failure in the first 90 s; the downmix filter picks side or back channel names from the source layout. `ENCODER=software` switches the video encoder to libx265 (development machines without an NVIDIA GPU; also used by the automated tests with a real ffmpeg), and `HWDECODE=off` disables CUDA decoding.
+
+### 7.4 Manual jobs
+
+One-off jobs queued from the Jobs page: pick files and/or folders with the in-app picker (the server's filesystem as this app sees it), a profile, and either an output folder or "replace the original files". A folder is searched recursively for the profile's video extensions (files named like samples and under 100 MB are skipped); a preview shows what will be queued. One job is queued per file, with a snapshot of the profile's settings.
+
+- **Output folder**: results keep the folder structure they came from, starting with the picked folder's own name (`<out>/<picked folder>/<sub folders>/<file>.mkv`). A result that already exists is skipped, never overwritten.
+- **Replace**: needs an explicit confirmation. The new file (named per section 9) is written next to the original and the original is deleted only after the result is finished and verified.
+- **Queue**: manual jobs use the shared "jobs at once" limit. When a slot frees up, automated jobs (priority 0) are picked before manual ones (priority 10); within a class, first in first out. Running jobs are never preempted. Jobs are saved in SQLite; one that was running when the app stopped starts over.
+- Jobs can be cancelled (queued or running), retried (failed or cancelled), removed, and finished ones cleared. Temporary files live in a per-job folder under the working folder and are removed on every outcome.
+
 ### 7.1 Scan
 
 When a job completes, list media files under the real client's content path (single file or directory). Keep files whose extension is in `policy.extensions`; ignore samples (`sample` in the name and size under 100 MB) and extras by default. No media files, or all skipped, means passthrough.

@@ -1,0 +1,559 @@
+// Package manual runs one-off jobs queued by hand: a file or a whole folder, a profile,
+// and where the result goes (an output folder that mirrors the source's folder structure,
+// or replacing the original). They share the job limit with automated jobs, and
+// automated jobs get priority when a slot frees up (see package sched).
+package manual
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"holytranscode/internal/config"
+	"holytranscode/internal/ffmpeg"
+	"holytranscode/internal/fsutil"
+	"holytranscode/internal/pathmap"
+	"holytranscode/internal/pipeline"
+	"holytranscode/internal/sched"
+	"holytranscode/internal/store"
+)
+
+// Output modes.
+const (
+	ModeOutput  = "output"  // write results into an output folder, keeping the folder structure
+	ModeReplace = "replace" // replace the original files
+)
+
+const (
+	maxFiles       = 5000
+	sampleMaxBytes = 100 << 20
+)
+
+// Manager owns the manual queue.
+type Manager struct {
+	cfg   *config.Service
+	st    *store.Store
+	tools *ffmpeg.Tools
+	pool  *sched.Pool
+	opt   pipeline.Options
+
+	mu        sync.Mutex
+	live      map[int64]liveState
+	cancelled map[int64]bool
+	jobDirs   map[int64]string
+}
+
+type liveState struct {
+	Progress float64
+	Stage    string
+}
+
+// New creates a manager. Set ENCODER=software to encode with libx265 on a machine without
+// an NVIDIA GPU (development only), and HWDECODE=off to skip CUDA decoding.
+func New(cfg *config.Service, st *store.Store, tools *ffmpeg.Tools) *Manager {
+	opt := pipeline.Options{Encoder: pipeline.EncoderNVENC, HWDecode: os.Getenv("HWDECODE") != "off"}
+	if os.Getenv("ENCODER") == "software" {
+		opt.Encoder = pipeline.EncoderSoftware
+	}
+	m := &Manager{cfg: cfg, st: st, tools: tools, opt: opt,
+		live: map[int64]liveState{}, cancelled: map[int64]bool{}, jobDirs: map[int64]string{}}
+	m.pool = sched.New(func() int { return cfg.Engine().Queue.Concurrency })
+	return m
+}
+
+// Pool exposes the shared pool, so automated jobs can use the same limit.
+func (m *Manager) Pool() *sched.Pool { return m.pool }
+
+// Start loads the saved queue (a job that was running when the app stopped starts over)
+// and begins running jobs.
+func (m *Manager) Start(ctx context.Context) error {
+	jobs, err := m.st.ListManualJobs()
+	if err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		if j.Status == store.JobRunning {
+			j.Status, j.Started = store.JobQueued, 0
+			if err := m.st.UpdateManualJob(j); err != nil {
+				return err
+			}
+		}
+	}
+	m.pool.Start(ctx)
+	for _, j := range jobs {
+		if j.Status == store.JobRunning || j.Status == store.JobQueued {
+			m.submit(j.ID)
+		}
+	}
+	return nil
+}
+
+// Stop stops running jobs (they start over next time) and waits for them.
+func (m *Manager) Stop() { m.pool.Stop() }
+
+// Kick makes the queue look for work, for example after the job limit was raised.
+func (m *Manager) Kick() { m.pool.Kick() }
+
+func taskID(id int64) string { return "manual-" + strconv.FormatInt(id, 10) }
+
+func (m *Manager) submit(id int64) {
+	m.pool.Submit(sched.Task{ID: taskID(id), Priority: sched.PriorityManual, Run: func(ctx context.Context) { m.run(ctx, id) }})
+}
+
+// ---- finding files -----------------------------------------------------
+
+// File is a video file found by a scan.
+type File struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	RelDir string `json:"relDir"`
+}
+
+// Skipped is a file that will not be queued, with the reason.
+type Skipped struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// ScanResult is what picking some paths would queue.
+type ScanResult struct {
+	Files      []File    `json:"files"`
+	Skipped    []Skipped `json:"skipped"`
+	TotalBytes int64     `json:"totalBytes"`
+}
+
+func hasExt(path string, exts []string) bool {
+	e := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+	for _, x := range exts {
+		if x == e {
+			return true
+		}
+	}
+	return false
+}
+
+// collect lists the video files under the picked paths: a file is taken as it is (its
+// type must be one the profile processes), a folder is searched recursively.
+func collect(paths []string, p config.Profile) (ScanResult, error) {
+	res := ScanResult{Files: []File{}, Skipped: []Skipped{}}
+	seen := map[string]bool{}
+	add := func(path string, size int64, relDir string) error {
+		if seen[path] {
+			return nil
+		}
+		seen[path] = true
+		if len(res.Files) >= maxFiles {
+			return fmt.Errorf("that is more than %d video files: pick a smaller folder", maxFiles)
+		}
+		res.Files = append(res.Files, File{Path: path, Size: size, RelDir: relDir})
+		res.TotalBytes += size
+		return nil
+	}
+	for _, raw := range paths {
+		path := filepath.Clean(strings.TrimSpace(raw))
+		if path == "" || path == "." {
+			continue
+		}
+		st, err := os.Stat(path)
+		if err != nil {
+			return res, fmt.Errorf("cannot read %s: %s", path, humanErr(err))
+		}
+		if !st.IsDir() {
+			if !hasExt(path, p.Files.Extensions) {
+				return res, fmt.Errorf("%s is not a file type this profile processes (%s)", filepath.Base(path), strings.Join(p.Files.Extensions, ", "))
+			}
+			if err := add(path, st.Size(), ""); err != nil {
+				return res, err
+			}
+			continue
+		}
+		top := filepath.Base(path)
+		err = filepath.WalkDir(path, func(fp string, d fs.DirEntry, err error) error {
+			if err != nil {
+				res.Skipped = append(res.Skipped, Skipped{Path: fp, Reason: humanErr(err)})
+				if d != nil && d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if d.IsDir() || strings.HasPrefix(name, ".holytranscode-") || !hasExt(fp, p.Files.Extensions) {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+			if strings.Contains(strings.ToLower(name), "sample") && info.Size() < sampleMaxBytes {
+				res.Skipped = append(res.Skipped, Skipped{Path: fp, Reason: "looks like a sample"})
+				return nil
+			}
+			rel, _ := filepath.Rel(path, filepath.Dir(fp))
+			if rel == "." {
+				rel = ""
+			}
+			return add(fp, info.Size(), filepath.ToSlash(filepath.Join(top, rel)))
+		})
+		if err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+func humanErr(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "not found"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	}
+	return err.Error()
+}
+
+// Scan previews what would be queued for the picked paths and profile.
+func (m *Manager) Scan(paths []string, profileID string) (ScanResult, error) {
+	p, ok := m.cfg.Profile(profileID)
+	if !ok {
+		return ScanResult{}, errors.New("choose a profile")
+	}
+	if len(paths) == 0 {
+		return ScanResult{}, errors.New("choose at least one file or folder")
+	}
+	return collect(paths, p)
+}
+
+// ---- queueing ----------------------------------------------------------
+
+// EnqueueRequest is what the Jobs page sends.
+type EnqueueRequest struct {
+	Paths          []string `json:"paths"`
+	ProfileID      string   `json:"profileId"`
+	Mode           string   `json:"mode"`
+	OutDir         string   `json:"outDir"`
+	ConfirmReplace bool     `json:"confirmReplace"`
+}
+
+// EnqueueResult says what was queued.
+type EnqueueResult struct {
+	Queued  int       `json:"queued"`
+	Skipped []Skipped `json:"skipped"`
+}
+
+// Enqueue queues one job per video file found under the picked paths.
+func (m *Manager) Enqueue(req EnqueueRequest) (EnqueueResult, error) {
+	var res EnqueueResult
+	p, ok := m.cfg.Profile(req.ProfileID)
+	if !ok {
+		return res, errors.New("choose a profile")
+	}
+	if len(req.Paths) == 0 {
+		return res, errors.New("choose at least one file or folder")
+	}
+	req.OutDir = strings.TrimSpace(req.OutDir)
+	switch req.Mode {
+	case ModeOutput:
+		if req.OutDir == "" {
+			return res, errors.New("choose an output folder")
+		}
+		if !pathmap.IsAbs(req.OutDir) {
+			return res, errors.New("the output folder must be an absolute path (starting with /)")
+		}
+		if d := fsutil.Prepare(req.OutDir); !d.Writable {
+			return res, fmt.Errorf("the output folder cannot be used: %s", d.Error)
+		}
+	case ModeReplace:
+		if !req.ConfirmReplace {
+			return res, errors.New("confirm that the original files may be replaced")
+		}
+		req.OutDir = ""
+	default:
+		return res, errors.New("choose where the results go")
+	}
+
+	scan, err := collect(req.Paths, p)
+	if err != nil {
+		return res, err
+	}
+	res.Skipped = scan.Skipped
+	if len(scan.Files) == 0 {
+		return res, errors.New("no video files found there")
+	}
+
+	active := map[string]bool{}
+	existing, err := m.st.ListManualJobs()
+	if err != nil {
+		return res, err
+	}
+	for _, j := range existing {
+		if j.Status == store.JobQueued || j.Status == store.JobRunning {
+			active[j.SrcPath] = true
+		}
+	}
+
+	snap, _ := json.Marshal(p)
+	batch := strconv.FormatInt(time.Now().UnixNano(), 36)
+	for _, f := range scan.Files {
+		if active[f.Path] {
+			res.Skipped = append(res.Skipped, Skipped{Path: f.Path, Reason: "already queued"})
+			continue
+		}
+		j := store.ManualJob{Batch: batch, SrcPath: f.Path, RelDir: f.RelDir, ProfileName: p.Name, ProfileJSON: string(snap),
+			Mode: req.Mode, OutDir: req.OutDir, SrcSize: f.Size}
+		if err := m.st.AddManualJob(&j); err != nil {
+			return res, err
+		}
+		m.submit(j.ID)
+		res.Queued++
+	}
+	return res, nil
+}
+
+// ---- running one job ---------------------------------------------------
+
+func (m *Manager) setLive(id int64, f float64, stage string) {
+	m.mu.Lock()
+	m.live[id] = liveState{f, stage}
+	m.mu.Unlock()
+}
+
+// destination returns where a job's result goes.
+func destination(j store.ManualJob) string {
+	name := pipeline.OutputName(j.SrcPath)
+	if j.Mode == ModeReplace {
+		return filepath.Join(filepath.Dir(j.SrcPath), name)
+	}
+	return filepath.Join(j.OutDir, filepath.FromSlash(j.RelDir), name)
+}
+
+func (m *Manager) finish(j store.ManualJob, status, note string) {
+	j.Status, j.Note, j.Finished = status, note, time.Now().UnixMilli()
+	if err := m.st.UpdateManualJob(j); err != nil {
+		fmt.Fprintf(os.Stderr, "manual job %d: could not save its result: %v\n", j.ID, err)
+	}
+	m.mu.Lock()
+	delete(m.live, j.ID)
+	delete(m.cancelled, j.ID)
+	delete(m.jobDirs, j.ID)
+	m.mu.Unlock()
+}
+
+func (m *Manager) run(ctx context.Context, id int64) {
+	j, err := m.st.GetManualJob(id)
+	if err != nil || j.Status != store.JobQueued {
+		return // removed or cancelled while waiting
+	}
+	var prof config.Profile
+	if err := json.Unmarshal([]byte(j.ProfileJSON), &prof); err != nil {
+		m.finish(j, store.JobFailed, "the saved profile settings could not be read")
+		return
+	}
+
+	dest := destination(j)
+	if dest != j.SrcPath {
+		if _, err := os.Stat(dest); err == nil {
+			if j.Mode == ModeOutput {
+				m.finish(j, store.JobSkipped, "the output file already exists")
+			} else {
+				m.finish(j, store.JobFailed, "a file named "+filepath.Base(dest)+" already exists next to the original")
+			}
+			return
+		}
+	}
+
+	j.Status, j.Started, j.Note = store.JobRunning, time.Now().UnixMilli(), ""
+	if err := m.st.UpdateManualJob(j); err != nil {
+		return
+	}
+	m.setLive(id, 0, "starting")
+
+	workDir := m.cfg.Engine().WorkDir
+	jobDir := filepath.Join(workDir, "manual-"+strconv.FormatInt(id, 10))
+	m.mu.Lock()
+	m.jobDirs[id] = jobDir
+	m.mu.Unlock()
+
+	res, err := pipeline.Process(ctx, m.tools, pipeline.Request{
+		Src: j.SrcPath, JobDir: jobDir, Profile: prof, Opt: m.opt,
+		OnProgress: func(f float64, stage string) { m.setLive(id, f, stage) },
+	})
+	if lines, err := json.Marshal(res.Plan.Describe()); err == nil {
+		j.Plan = string(lines)
+	}
+	j.SrcSize = res.SrcSize
+
+	switch {
+	case ctx.Err() != nil:
+		m.mu.Lock()
+		byUser := m.cancelled[id]
+		m.mu.Unlock()
+		if byUser {
+			m.finish(j, store.JobCancelled, "cancelled")
+		} else { // the app is stopping: leave the job as running, it starts over next time
+			m.mu.Lock()
+			delete(m.live, id)
+			m.mu.Unlock()
+		}
+		_ = os.RemoveAll(jobDir)
+	case err != nil:
+		m.finish(j, store.JobFailed, err.Error())
+	case res.Skipped:
+		m.finish(j, store.JobSkipped, pipeline.SkipText(res.SkipReason))
+	default:
+		defer os.RemoveAll(jobDir)
+		if err := moveFile(res.TempPath, dest); err != nil {
+			m.finish(j, store.JobFailed, "the result could not be saved: "+err.Error())
+			return
+		}
+		j.OutPath, j.OutSize = dest, res.OutSize
+		note := ""
+		if j.Mode == ModeReplace && dest != j.SrcPath {
+			if err := os.Remove(j.SrcPath); err != nil {
+				note = "the result was saved, but the original could not be deleted: " + err.Error()
+			}
+		}
+		m.finish(j, store.JobDone, note)
+	}
+}
+
+// moveFile puts src at dst. It renames when it can; across drives it copies to a hidden
+// partial file next to dst first, so a half-written file never has the real name.
+func moveFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	tmp := filepath.Join(filepath.Dir(dst), ".holytranscode-"+filepath.Base(dst)+".partial")
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Remove(src)
+}
+
+// ---- listing and control -----------------------------------------------
+
+// Job is a manual job as the GUI shows it.
+type Job struct {
+	store.ManualJob
+	Progress float64  `json:"progress"` // 0..1
+	Stage    string   `json:"stage"`
+	PlanText []string `json:"plan"`
+}
+
+// List returns every manual job, oldest first, with live progress for running ones.
+func (m *Manager) List() ([]Job, error) {
+	rows, err := m.st.ListManualJobs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Job, 0, len(rows))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range rows {
+		j := Job{ManualJob: r, PlanText: []string{}}
+		switch r.Status {
+		case store.JobRunning:
+			if l, ok := m.live[r.ID]; ok {
+				j.Progress, j.Stage = l.Progress, l.Stage
+			}
+		case store.JobDone:
+			j.Progress = 1
+		}
+		if r.Plan != "" {
+			_ = json.Unmarshal([]byte(r.Plan), &j.PlanText)
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
+// Cancel stops a queued or running job.
+func (m *Manager) Cancel(id int64) error {
+	j, err := m.st.GetManualJob(id)
+	if err != nil {
+		return err
+	}
+	switch j.Status {
+	case store.JobQueued:
+		m.pool.Cancel(taskID(id))
+		m.finish(j, store.JobCancelled, "cancelled")
+	case store.JobRunning:
+		m.mu.Lock()
+		m.cancelled[id] = true
+		m.mu.Unlock()
+		m.pool.Cancel(taskID(id))
+	default:
+		return errors.New("that job has already finished")
+	}
+	return nil
+}
+
+// Retry queues a failed or cancelled job again.
+func (m *Manager) Retry(id int64) error {
+	j, err := m.st.GetManualJob(id)
+	if err != nil {
+		return err
+	}
+	if j.Status != store.JobFailed && j.Status != store.JobCancelled {
+		return errors.New("only failed or cancelled jobs can be retried")
+	}
+	j.Status, j.Note, j.Started, j.Finished = store.JobQueued, "", 0, 0
+	if err := m.st.UpdateManualJob(j); err != nil {
+		return err
+	}
+	m.submit(id)
+	return nil
+}
+
+// Remove deletes a job that is not running (a queued one is cancelled first).
+func (m *Manager) Remove(id int64) error {
+	j, err := m.st.GetManualJob(id)
+	if err != nil {
+		return err
+	}
+	switch j.Status {
+	case store.JobRunning:
+		return errors.New("cancel the job first, then remove it")
+	case store.JobQueued:
+		m.pool.Cancel(taskID(id))
+	}
+	return m.st.DeleteManualJob(id)
+}
+
+// ClearFinished removes every job that is no longer queued or running.
+func (m *Manager) ClearFinished() (int64, error) { return m.st.DeleteFinishedManualJobs() }

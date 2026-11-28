@@ -51,7 +51,7 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("%s timed out", filepath.Base(name))
 		}
-		msg := explain(errb.String())
+		msg := Explain(errb.String())
 		if msg == "" {
 			msg = err.Error()
 		}
@@ -63,9 +63,9 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 // causeRe matches the lines in which ffmpeg names why the GPU could not be used.
 var causeRe = regexp.MustCompile(`(?i)cannot load (nvcuda|libcuda)|no capable devices|driver does not support|CUDA_ERROR|OpenEncodeSessionEx|unsupported device|out of memory`)
 
-// explain shortens ffmpeg's stderr: the line that names the cause (when there is one),
+// Explain shortens ffmpeg's stderr: the line that names the cause (when there is one),
 // followed by the last few lines.
-func explain(stderr string) string {
+func Explain(stderr string) string {
 	tail := lastLines(stderr, 3)
 	for _, l := range strings.Split(strings.ReplaceAll(stderr, "\r", ""), "\n") {
 		if causeRe.MatchString(l) {

@@ -20,6 +20,7 @@ import (
 	"holytranscode/internal/ffmpeg"
 	front "holytranscode/internal/front/qbit"
 	sabfront "holytranscode/internal/front/sab"
+	"holytranscode/internal/manual"
 	"holytranscode/internal/pathmap"
 	"holytranscode/internal/store"
 )
@@ -37,6 +38,7 @@ type Server struct {
 	sabPort   string
 	static    fs.FS
 	tools     *ffmpeg.Tools
+	manual    *manual.Manager
 }
 
 // New builds the GUI server. frontAddr and sabAddr are the listen addresses of the
@@ -47,6 +49,7 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 		return nil, err
 	}
 	s := &Server{cfg: cfg, st: st, prov: prov, sabProv: sabProv, static: sub, tools: ffmpeg.FromEnv()}
+	s.manual = manual.New(cfg, st, s.tools)
 	if _, port, err := net.SplitHostPort(frontAddr); err == nil {
 		s.frontPort = port
 	}
@@ -74,6 +77,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/profiles/{id}", s.putProfile)
 	mux.HandleFunc("DELETE /api/profiles/{id}", s.deleteProfile)
 	mux.HandleFunc("PUT /api/engine", s.putEngine)
+	mux.HandleFunc("GET /api/fs/list", s.listFolder)
+	mux.HandleFunc("GET /api/manual/jobs", s.listManual)
+	mux.HandleFunc("POST /api/manual/jobs", s.enqueueManual)
+	mux.HandleFunc("POST /api/manual/scan", s.scanManual)
+	mux.HandleFunc("POST /api/manual/jobs/{id}/cancel", s.cancelManual)
+	mux.HandleFunc("POST /api/manual/jobs/{id}/retry", s.retryManual)
+	mux.HandleFunc("DELETE /api/manual/jobs/{id}", s.removeManual)
+	mux.HandleFunc("POST /api/manual/clear", s.clearManual)
 	mux.HandleFunc("POST /api/categories", s.createCategory)
 	mux.HandleFunc("GET /api/requests", s.requests)
 	mux.HandleFunc("GET /api/health", s.health)

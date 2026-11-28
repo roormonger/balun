@@ -21,12 +21,15 @@ type Stream struct {
 	BitDepth       int    `json:"bitDepth,omitempty"`
 	ColorTransfer  string `json:"colorTransfer,omitempty"`
 	ColorPrimaries string `json:"colorPrimaries,omitempty"`
+	ColorSpace     string `json:"colorSpace,omitempty"`
 	BitRate        int64  `json:"bitRate,omitempty"`
 	Channels       int    `json:"channels,omitempty"`
 	Layout         string `json:"layout,omitempty"`
 	Lang           string `json:"lang,omitempty"`
 	Title          string `json:"title,omitempty"`
 	Default        bool   `json:"default,omitempty"`
+	Forced         bool   `json:"forced,omitempty"`
+	MimeType       string `json:"mimeType,omitempty"` // attachments: font/ttf, image/jpeg, ...
 	CoverArt       bool   `json:"coverArt,omitempty"` // a picture stored as a video stream
 	DolbyVision    bool   `json:"dolbyVision,omitempty"`
 }
@@ -81,6 +84,7 @@ type rawProbe struct {
 		BitsPerRaw     string            `json:"bits_per_raw_sample"`
 		ColorTransfer  string            `json:"color_transfer"`
 		ColorPrimaries string            `json:"color_primaries"`
+		ColorSpace     string            `json:"color_space"`
 		BitRate        string            `json:"bit_rate"`
 		Channels       int               `json:"channels"`
 		ChannelLayout  string            `json:"channel_layout"`
@@ -113,10 +117,12 @@ func ParseProbe(data []byte) (*Info, error) {
 		s := Stream{
 			Index: rs.Index, Type: rs.CodecType, Codec: rs.CodecName, Profile: rs.Profile,
 			Width: rs.Width, Height: rs.Height, PixFmt: rs.PixFmt,
-			ColorTransfer: rs.ColorTransfer, ColorPrimaries: rs.ColorPrimaries,
+			ColorTransfer: rs.ColorTransfer, ColorPrimaries: rs.ColorPrimaries, ColorSpace: rs.ColorSpace,
 			Channels: rs.Channels, Layout: rs.ChannelLayout,
 			Lang: strings.ToLower(rs.Tags["language"]), Title: rs.Tags["title"],
 			Default:  rs.Disposition["default"] == 1,
+			Forced:   rs.Disposition["forced"] == 1,
+			MimeType: strings.ToLower(rs.Tags["mimetype"]),
 			CoverArt: rs.Disposition["attached_pic"] == 1,
 		}
 		s.BitRate, _ = strconv.ParseInt(rs.BitRate, 10, 64)

@@ -1,0 +1,324 @@
+package manual_test
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"context"
+
+	"holytranscode/internal/config"
+	"holytranscode/internal/ffmpeg"
+	"holytranscode/internal/manual"
+	"holytranscode/internal/store"
+	"holytranscode/internal/testutil"
+)
+
+type env struct {
+	m     *manual.Manager
+	st    *store.Store
+	cfg   *config.Service
+	tools *ffmpeg.Tools
+	root  string
+	prof  config.Profile
+}
+
+func setup(t *testing.T, startManager bool) *env {
+	t.Helper()
+	tools := ffmpeg.FromEnv()
+	if c := tools.Capabilities(); c.Error != "" {
+		t.Skipf("ffmpeg is not available here: %s", c.Error)
+	}
+	testutil.RequireEncoders(t, tools.FFmpeg)
+	t.Setenv("ENCODER", "software") // no GPU needed
+
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg, err := config.Load(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg.Engine()
+	e.WorkDir = filepath.ToSlash(filepath.Join(root, "work"))
+	e.Queue.Concurrency = 1
+	if err := cfg.SetEngine(e); err != nil {
+		t.Skipf("temp dir is not an absolute path on this OS: %v", err)
+	}
+	p := config.DefaultProfile()
+	p.Name, p.Category, p.Paths.OutputDir = "Movies", "movies", filepath.ToSlash(filepath.Join(root, "profile-out"))
+	saved, err := cfg.SaveProfile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := manual.New(cfg, st, tools)
+	if startManager {
+		ctx, cancel := context.WithCancel(context.Background())
+		if err := m.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cancel(); m.Stop() })
+	}
+	return &env{m: m, st: st, cfg: cfg, tools: tools, root: root, prof: saved}
+}
+
+func (e *env) waitIdle(t *testing.T) []manual.Job {
+	t.Helper()
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		jobs, err := e.m.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		busy := false
+		for _, j := range jobs {
+			if j.Status == store.JobQueued || j.Status == store.JobRunning {
+				busy = true
+			}
+		}
+		if !busy {
+			return jobs
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("jobs did not finish in time")
+	return nil
+}
+
+func TestScanFindsVideosRecursivelyAndSkipsSamples(t *testing.T) {
+	e := setup(t, false)
+	tree := filepath.Join(e.root, "pick")
+	os.MkdirAll(filepath.Join(tree, "a", "b"), 0o755)
+	for _, f := range []string{"one.mkv", "a/two.MP4", "a/b/three.avi", "a/notes.txt", "a/b/cover.jpg", "a/sample-clip.mkv", ".holytranscode-x.partial.mkv"} {
+		os.WriteFile(filepath.Join(tree, filepath.FromSlash(f)), []byte("x"), 0o644)
+	}
+	res, err := e.m.Scan([]string{tree}, e.prof.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Files) != 3 {
+		t.Fatalf("files: %+v", res.Files)
+	}
+	var rels []string
+	for _, f := range res.Files {
+		rels = append(rels, f.RelDir)
+	}
+	sort.Strings(rels)
+	if strings.Join(rels, ",") != "pick,pick/a,pick/a/b" {
+		t.Fatalf("relative folders keep the picked folder's name: %v", rels)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0].Reason != "looks like a sample" {
+		t.Fatalf("skipped: %+v", res.Skipped)
+	}
+	// a single file must be a type the profile processes
+	if _, err := e.m.Scan([]string{filepath.Join(tree, "a", "notes.txt")}, e.prof.ID); err == nil {
+		t.Fatal("a text file was accepted")
+	}
+	if _, err := e.m.Scan([]string{filepath.Join(tree, "missing")}, e.prof.ID); err == nil {
+		t.Fatal("a missing path was accepted")
+	}
+	if _, err := e.m.Scan([]string{tree}, "nope"); err == nil {
+		t.Fatal("an unknown profile was accepted")
+	}
+}
+
+func TestEnqueueValidation(t *testing.T) {
+	e := setup(t, false)
+	src := testutil.MakeSampleVideo(t, e.tools.FFmpeg, filepath.Join(e.root, "in"), "A.x264-G.mkv")
+	out := filepath.ToSlash(filepath.Join(e.root, "out"))
+	for name, req := range map[string]manual.EnqueueRequest{
+		"no profile":                   {Paths: []string{src}, Mode: manual.ModeOutput, OutDir: out},
+		"no paths":                     {ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: out},
+		"no mode":                      {Paths: []string{src}, ProfileID: e.prof.ID},
+		"no output dir":                {Paths: []string{src}, ProfileID: e.prof.ID, Mode: manual.ModeOutput},
+		"relative output":              {Paths: []string{src}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: "out"},
+		"replace without confirmation": {Paths: []string{src}, ProfileID: e.prof.ID, Mode: manual.ModeReplace},
+	} {
+		if _, err := e.m.Enqueue(req); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if jobs, _ := e.m.List(); len(jobs) != 0 {
+		t.Fatalf("rejected requests queued jobs: %+v", jobs)
+	}
+}
+
+func TestOutputModeMirrorsFolderStructure(t *testing.T) {
+	e := setup(t, true)
+	tree := filepath.Join(e.root, "Show")
+	testutil.MakeSampleVideo(t, e.tools.FFmpeg, filepath.Join(tree, "Season 1"), "Show.S01E01.1080p.x264-GRP.mkv")
+	testutil.MakeSampleVideo(t, e.tools.FFmpeg, tree, "Show.Special.x264-GRP.mkv")
+	out := filepath.Join(e.root, "out")
+
+	res, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{tree}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: filepath.ToSlash(out)})
+	if err != nil || res.Queued != 2 {
+		t.Fatalf("enqueue: %+v %v", res, err)
+	}
+	jobs := e.waitIdle(t)
+	for _, j := range jobs {
+		if j.Status != store.JobDone {
+			t.Fatalf("job %d: %s %s", j.ID, j.Status, j.Note)
+		}
+		if j.Progress != 1 || j.OutSize == 0 || j.OutSize >= j.SrcSize || len(j.PlanText) < 2 {
+			t.Fatalf("job details: %+v", j)
+		}
+	}
+	for _, want := range []string{
+		filepath.Join(out, "Show", "Season 1", "Show.S01E01.1080p.x265-GRP.mkv"),
+		filepath.Join(out, "Show", "Show.Special.x265-GRP.mkv"),
+	} {
+		if _, err := os.Stat(want); err != nil {
+			t.Fatalf("missing output %s", want)
+		}
+	}
+	// originals are untouched, and no work folders are left behind
+	if _, err := os.Stat(filepath.Join(tree, "Season 1", "Show.S01E01.1080p.x264-GRP.mkv")); err != nil {
+		t.Fatal("the original was touched")
+	}
+	if left, _ := os.ReadDir(filepath.Join(e.root, "work")); len(left) != 0 {
+		t.Fatalf("work folders left behind: %v", left)
+	}
+
+	// doing it again: nothing is overwritten, the files are skipped
+	if _, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{tree}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: filepath.ToSlash(out)}); err != nil {
+		t.Fatal(err)
+	}
+	jobs = e.waitIdle(t)
+	skipped := 0
+	for _, j := range jobs[2:] {
+		if j.Status == store.JobSkipped && strings.Contains(j.Note, "already exists") {
+			skipped++
+		}
+	}
+	if skipped != 2 {
+		t.Fatalf("second run: %+v", jobs[2:])
+	}
+}
+
+func TestReplaceModeReplacesTheOriginal(t *testing.T) {
+	e := setup(t, true)
+	dir := filepath.Join(e.root, "lib")
+	src := testutil.MakeSampleVideo(t, e.tools.FFmpeg, dir, "Movie.2024.1080p.x264-GRP.mkv")
+	before, _ := os.Stat(src)
+
+	if _, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{src}, ProfileID: e.prof.ID, Mode: manual.ModeReplace, ConfirmReplace: true}); err != nil {
+		t.Fatal(err)
+	}
+	jobs := e.waitIdle(t)
+	if jobs[0].Status != store.JobDone {
+		t.Fatalf("job: %s %s", jobs[0].Status, jobs[0].Note)
+	}
+	if _, err := os.Stat(src); err == nil {
+		t.Fatal("the original is still there")
+	}
+	newPath := filepath.Join(dir, "Movie.2024.1080p.x265-GRP.mkv")
+	after, err := os.Stat(newPath)
+	if err != nil || after.Size() >= before.Size() {
+		t.Fatalf("replacement: %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("the folder should hold just the new file: %v", entries)
+	}
+}
+
+func TestFailuresCancelRetryAndLimit(t *testing.T) {
+	e := setup(t, true)
+	dir := filepath.Join(e.root, "in")
+	os.MkdirAll(dir, 0o755)
+	junk := filepath.Join(dir, "junk.mkv")
+	os.WriteFile(junk, []byte("this is not a video"), 0o644)
+	out := filepath.ToSlash(filepath.Join(e.root, "out"))
+
+	// a broken file fails with a message, and can be retried or removed
+	if _, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{junk}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: out}); err != nil {
+		t.Fatal(err)
+	}
+	jobs := e.waitIdle(t)
+	if jobs[0].Status != store.JobFailed || jobs[0].Note == "" {
+		t.Fatalf("junk: %+v", jobs[0])
+	}
+	if err := e.m.Retry(jobs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if jobs = e.waitIdle(t); jobs[0].Status != store.JobFailed {
+		t.Fatalf("retry of junk: %+v", jobs[0])
+	}
+	if err := e.m.Remove(jobs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, _ = e.m.List(); len(jobs) != 0 {
+		t.Fatalf("remove: %+v", jobs)
+	}
+
+	// with a limit of 1, two good files run one after the other; a queued one can be cancelled
+	a := testutil.MakeSampleVideo(t, e.tools.FFmpeg, dir, "A.x264-G.mkv")
+	b := testutil.MakeSampleVideo(t, e.tools.FFmpeg, dir, "B.x264-G.mkv")
+	if _, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{a, b}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: out}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		running := 0
+		jobs, _ = e.m.List()
+		for _, j := range jobs {
+			if j.Status == store.JobRunning {
+				running++
+			}
+		}
+		if running > 1 {
+			t.Fatalf("%d jobs running with a limit of 1", running)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	jobs, _ = e.m.List()
+	var queued *manual.Job
+	for i := range jobs {
+		if jobs[i].Status == store.JobQueued {
+			queued = &jobs[i]
+		}
+	}
+	if queued != nil { // (the first may already be done on a very fast machine)
+		if err := e.m.Cancel(queued.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs = e.waitIdle(t)
+	if queued != nil {
+		for _, j := range jobs {
+			if j.ID == queued.ID && j.Status != store.JobCancelled {
+				t.Fatalf("cancelled job: %+v", j)
+			}
+		}
+	}
+	// finished jobs can be cleared in one go
+	if n, err := e.m.ClearFinished(); err != nil || n == 0 {
+		t.Fatalf("clear: %d %v", n, err)
+	}
+}
+
+func TestQueueSurvivesARestart(t *testing.T) {
+	e := setup(t, false)
+	src := testutil.MakeSampleVideo(t, e.tools.FFmpeg, filepath.Join(e.root, "in"), "Restart.x264-G.mkv")
+	out := filepath.ToSlash(filepath.Join(e.root, "out"))
+	if _, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{src}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: out}); err != nil {
+		t.Fatal(err)
+	}
+	// pretend the app died while the job was running
+	jobs, _ := e.st.ListManualJobs()
+	jobs[0].Status, jobs[0].Started = store.JobRunning, time.Now().UnixMilli()
+	e.st.UpdateManualJob(jobs[0])
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); e.m.Stop() }()
+	if err := e.m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.waitIdle(t); got[0].Status != store.JobDone {
+		t.Fatalf("after the restart: %+v", got[0])
+	}
+}

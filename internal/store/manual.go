@@ -1,0 +1,120 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+)
+
+// Manual job states.
+const (
+	JobQueued    = "queued"
+	JobRunning   = "running"
+	JobDone      = "done"
+	JobSkipped   = "skipped"
+	JobFailed    = "failed"
+	JobCancelled = "cancelled"
+)
+
+// ManualJob is one file queued by hand from the Jobs page.
+type ManualJob struct {
+	ID          int64  `json:"id"`
+	Batch       string `json:"batch"`   // jobs queued together share one
+	SrcPath     string `json:"srcPath"` // the file to process
+	RelDir      string `json:"relDir"`  // folder structure kept under the output folder
+	ProfileName string `json:"profileName"`
+	ProfileJSON string `json:"-"`    // snapshot of the profile when the job was queued
+	Mode        string `json:"mode"` // output | replace
+	OutDir      string `json:"outDir"`
+	Status      string `json:"status"`
+	Note        string `json:"note"` // why it was skipped or failed
+	Plan        string `json:"-"`    // JSON list of plan description lines
+	OutPath     string `json:"outPath"`
+	SrcSize     int64  `json:"srcSize"`
+	OutSize     int64  `json:"outSize"`
+	Created     int64  `json:"created"` // unix milliseconds
+	Started     int64  `json:"started"`
+	Finished    int64  `json:"finished"`
+}
+
+const manualCols = `id, batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status, note, plan,
+	out_path, src_size, out_size, created, started, finished`
+
+func scanManual(sc interface{ Scan(...any) error }) (ManualJob, error) {
+	var j ManualJob
+	err := sc.Scan(&j.ID, &j.Batch, &j.SrcPath, &j.RelDir, &j.ProfileName, &j.ProfileJSON, &j.Mode, &j.OutDir, &j.Status,
+		&j.Note, &j.Plan, &j.OutPath, &j.SrcSize, &j.OutSize, &j.Created, &j.Started, &j.Finished)
+	return j, err
+}
+
+// AddManualJob stores a new job (status queued) and sets its ID.
+func (s *Store) AddManualJob(j *ManualJob) error {
+	if j.Created == 0 {
+		j.Created = time.Now().UnixMilli()
+	}
+	if j.Status == "" {
+		j.Status = JobQueued
+	}
+	res, err := s.db.Exec(`INSERT INTO manual_jobs(batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status,
+		note, plan, out_path, src_size, out_size, created, started, finished) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		j.Batch, j.SrcPath, j.RelDir, j.ProfileName, j.ProfileJSON, j.Mode, j.OutDir, j.Status,
+		j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Created, j.Started, j.Finished)
+	if err != nil {
+		return err
+	}
+	j.ID, err = res.LastInsertId()
+	return err
+}
+
+// UpdateManualJob saves the changeable fields of a job.
+func (s *Store) UpdateManualJob(j ManualJob) error {
+	_, err := s.db.Exec(`UPDATE manual_jobs SET status=?, note=?, plan=?, out_path=?, src_size=?, out_size=?, started=?, finished=?
+		WHERE id=?`, j.Status, j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Started, j.Finished, j.ID)
+	return err
+}
+
+// ErrNoJob means a manual job does not exist.
+var ErrNoJob = errors.New("that job no longer exists")
+
+// GetManualJob loads one job.
+func (s *Store) GetManualJob(id int64) (ManualJob, error) {
+	j, err := scanManual(s.db.QueryRow(`SELECT `+manualCols+` FROM manual_jobs WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return j, ErrNoJob
+	}
+	return j, err
+}
+
+// ListManualJobs returns every job, oldest first.
+func (s *Store) ListManualJobs() ([]ManualJob, error) {
+	rows, err := s.db.Query(`SELECT ` + manualCols + ` FROM manual_jobs ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ManualJob
+	for rows.Next() {
+		j, err := scanManual(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// DeleteManualJob removes one job.
+func (s *Store) DeleteManualJob(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM manual_jobs WHERE id=?`, id)
+	return err
+}
+
+// DeleteFinishedManualJobs removes every job that is no longer queued or running and
+// returns how many were removed.
+func (s *Store) DeleteFinishedManualJobs() (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM manual_jobs WHERE status NOT IN (?, ?)`, JobQueued, JobRunning)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

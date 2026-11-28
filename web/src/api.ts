@@ -215,3 +215,55 @@ export interface GpuReport {
   gpu?: string
   steps: GpuStep[]
 }
+
+export interface FsEntry {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+}
+
+export interface FsListing {
+  path: string
+  parent: string
+  entries: FsEntry[]
+}
+
+export interface ScanResult {
+  files: { path: string; size: number; relDir: string }[]
+  skipped: { path: string; reason: string }[]
+  totalBytes: number
+}
+
+export type ManualStatus = 'queued' | 'running' | 'done' | 'skipped' | 'failed' | 'cancelled'
+
+export interface ManualJob {
+  id: number
+  batch: string
+  srcPath: string
+  relDir: string
+  profileName: string
+  mode: 'output' | 'replace'
+  outDir: string
+  status: ManualStatus
+  note: string
+  outPath: string
+  srcSize: number
+  outSize: number
+  created: number
+  started: number
+  finished: number
+  progress: number
+  stage: string
+  plan: string[]
+}
+
+export interface ManualJobsResponse {
+  jobs: ManualJob[]
+  limit: number
+}
+
+export interface EnqueueResult {
+  queued: number
+  skipped: { path: string; reason: string }[]
+}

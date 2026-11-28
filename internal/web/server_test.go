@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -41,6 +42,11 @@ func setupBoth(t *testing.T) (*httptest.Server, *config.Service, *testutil.FakeQ
 	if err != nil {
 		t.Fatal(err)
 	}
+	runCtx, stopRun := context.WithCancel(context.Background())
+	if err := gui.Start(runCtx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopRun(); gui.Close() })
 	srv := httptest.NewServer(gui.Handler())
 	t.Cleanup(srv.Close)
 	return srv, cfg, fake, fsab

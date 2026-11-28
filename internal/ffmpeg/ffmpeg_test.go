@@ -102,11 +102,11 @@ func TestRealFFmpegCapabilities(t *testing.T) {
 
 func TestExplainNamesTheCause(t *testing.T) {
 	stderr := "Stream mapping\n[hevc_nvenc @ 0x1] Cannot load nvcuda.dll\n[vost#0:0 @ 0x2] Could not open encoder before EOF\n[out#0 @ 0x3] Nothing was written\n"
-	got := explain(stderr)
+	got := Explain(stderr)
 	if !strings.HasPrefix(got, "Cannot load nvcuda.dll") || !strings.Contains(got, "driver is not available") || !strings.Contains(got, "Nothing was written") {
 		t.Fatalf("explain: %q", got)
 	}
-	if got := explain("just an error\n"); got != "just an error" {
+	if got := Explain("just an error\n"); got != "just an error" {
 		t.Fatalf("plain: %q", got)
 	}
 }

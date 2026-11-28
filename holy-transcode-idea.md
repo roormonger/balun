@@ -252,3 +252,10 @@ Decision: emulate both clients, each in front of its real counterpart, sharing t
 - Both are passthroughs for now. Whatever is outside a profile's category is forwarded untouched, including the real version, preferences and categories; the real client's credentials or session never reach HolyArrs.
 - A profile has an optional torrent category and an optional usenet category (at least one). The usenet category must already exist in SABnzbd, like HolyArrs itself requires.
 - Usenet is the cleaner fit for transcoding: HolyArrs moves usenet files and clears the job, and unpacking at 100% does not count as a stall, so the transcode can show as a long "Extracting".
+
+## 19. Manual (one-off) jobs
+
+Idea from the user: queue one-off jobs from the Jobs page. Pick a file or folder with an in-app picker (a folder is processed recursively), pick a profile, then either an output folder (results keep the folder structure they came from) or replace the original files. One-off jobs respect the job limit, and when a slot frees up automated jobs go before manual ones. Useful for testing the transcoding, and to keep afterwards.
+
+- Built together with the real pipeline (probe, plan, ffmpeg, verify), so manual jobs are the first way to try the transcoding for real, before HolyArrs is involved.
+- The picker lists folders and video files only, read-only, and can see whatever this app's container can see.

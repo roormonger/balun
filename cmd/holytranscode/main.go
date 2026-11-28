@@ -55,6 +55,13 @@ func main() {
 		log.Fatalf("gui: %v", err)
 	}
 
+	runCtx, stopRun := context.WithCancel(context.Background())
+	defer stopRun()
+	if err := gui.Start(runCtx); err != nil {
+		log.Fatalf("job queue: %v", err)
+	}
+	defer gui.Close()
+
 	servers := []*http.Server{
 		{Addr: webAddr, Handler: gui.Handler(), ReadHeaderTimeout: 10 * time.Second},
 		{Addr: qbitAddr, Handler: front.New(cfg, prov, st), ReadHeaderTimeout: 10 * time.Second},

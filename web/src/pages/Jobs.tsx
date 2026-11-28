@@ -1,6 +1,7 @@
 import { Alert, Card, ProgressBar, Spinner, Table } from '@heroui/react'
 import { Link } from 'react-router'
-import { formatBytes, type JobsResponse } from '../api'
+import { formatBytes, type JobsResponse, type ProfilesView } from '../api'
+import { ManualJobs } from '../components/ManualJobs'
 import { usePoll } from '../usePoll'
 
 function Setup({ title, text, to, link }: { title: string; text: string; to: string; link: string }) {
@@ -21,30 +22,42 @@ function Setup({ title, text, to, link }: { title: string; text: string; to: str
 }
 
 export default function Jobs() {
+  const { data: pv } = usePoll<ProfilesView>('/profiles')
+  return (
+    <div className="flex flex-col gap-10">
+      <h1 className="-mb-6 text-xl font-semibold">Jobs</h1>
+      <DownloadJobs />
+      <ManualJobs profiles={pv?.profiles ?? []} />
+    </div>
+  )
+}
+
+// The downloads of the profiles' categories, as the download clients report them.
+function DownloadJobs() {
   const { data, error } = usePoll<JobsResponse>('/jobs', 3000)
 
   if (!data) {
     return error ? <ErrorAlert text={error} /> : <Spinner />
   }
   if (!data.configured) {
-    return <Setup title="No download client connected yet" text="Connect your real qBittorrent or SABnzbd first." to="/clients" link="Go to Download clients" />
+    return <Setup title="No download client connected yet" text="Connect your real qBittorrent or SABnzbd to follow downloads here." to="/clients" link="Go to Download clients" />
   }
   if (data.profiles === 0) {
     return <Setup title="No profiles yet" text="Add a profile to choose which category to watch and transcode." to="/profiles" link="Go to Profiles" />
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <div>
-        <h1 className="text-xl font-semibold">Jobs</h1>
+        <h2 className="text-lg font-semibold">Downloads</h2>
         <p className="text-sm text-muted">
           Watching the categories of your {data.profiles} profile{data.profiles === 1 ? '' : 's'}. Anything else in your download clients is ignored.
         </p>
       </div>
-      {data.error && <ErrorAlert text={`Could not read qBittorrent: ${data.error}`} />}
+      {data.error && <ErrorAlert text={`Could not read a download client: ${data.error}`} />}
       <Table>
         <Table.ScrollContainer>
-          <Table.Content aria-label="Jobs" className="min-w-[800px]">
+          <Table.Content aria-label="Downloads" className="min-w-[800px]">
             <Table.Header>
               <Table.Column isRowHeader>Name</Table.Column>
               <Table.Column>Client</Table.Column>
@@ -53,7 +66,7 @@ export default function Jobs() {
               <Table.Column>Progress</Table.Column>
               <Table.Column>Size</Table.Column>
             </Table.Header>
-            <Table.Body renderEmptyState={() => <span className="text-muted">No jobs right now.</span>}>
+            <Table.Body renderEmptyState={() => <span className="text-muted">No downloads right now.</span>}>
               {data.jobs.map((t) => (
                 <Table.Row key={t.client + t.hash} id={t.client + t.hash}>
                   <Table.Cell className="break-all">{t.name}</Table.Cell>

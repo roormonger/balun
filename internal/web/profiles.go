@@ -176,6 +176,7 @@ func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.manual.Kick() // a raised job limit lets waiting jobs start now
 	writeJSON(w, http.StatusOK, s.buildProfiles(r))
 }
 
