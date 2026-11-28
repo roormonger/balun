@@ -1,10 +1,13 @@
 package web_test
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"holytranscode/internal/config"
 )
 
 func TestShowingTheEncryptionKey(t *testing.T) {
@@ -67,5 +70,75 @@ func TestShowingTheKeyDoesNotApplyWhenItComesFromTheEnvironment(t *testing.T) {
 	}
 	if code, o, _ := b.call("POST", "/api/secrets/reveal", map[string]string{"password": "correct horse"}); code != 400 || !strings.Contains(o["error"].(string), "SECRET_KEY") {
 		t.Fatalf("reveal: %d %v", code, o["_raw"])
+	}
+}
+
+func TestRevealAllStoredKeysAndPasswords(t *testing.T) {
+	srv, cfg, _ := setup(t)
+	b := newBrowser(t, srv.URL)
+	cfg.Update(func(s *config.Settings) {
+		s.Qbit = config.Qbit{URL: "http://127.0.0.1:1", Username: "admin", Password: "qbit-password-xyz", APIKey: "qbt_key_xyz"}
+		s.Emulated = config.EmulatedQbit{Username: "holy", Password: "emu-password-xyz", APIKey: "emu-key-xyz"}
+		s.Sab = config.Sab{URL: "http://127.0.0.1:1", APIKey: "sab-key-xyz"}
+		s.EmulatedSab = config.EmulatedSab{APIKey: "emu-sab-key-xyz"}
+		s.HolyArrs = config.HolyArrs{URL: "http://127.0.0.1:1", APIKey: "holyarrs-key-xyz"}
+	})
+
+	// with no GUI password the keys are never shown
+	if code, o, _ := b.call("POST", "/api/secrets/reveal-all", map[string]string{"password": "x"}); code != 403 || !strings.Contains(o["error"].(string), "set a GUI password first") {
+		t.Fatalf("no GUI password: %d %v", code, o["_raw"])
+	}
+
+	b.call("PUT", "/api/auth/password", map[string]string{"password": "correct horse"})
+	if code, o, _ := b.call("POST", "/api/secrets/reveal-all", map[string]string{"password": "wrong"}); code != 403 || o["error"] != "wrong password" {
+		t.Fatalf("wrong password: %d %v", code, o["_raw"])
+	}
+	code, o, hdr := b.call("POST", "/api/secrets/reveal-all", map[string]string{"password": "correct horse"})
+	if code != 200 || !strings.Contains(hdr.Get("Cache-Control"), "no-store") {
+		t.Fatalf("reveal: %d %v", code, o["_raw"])
+	}
+	for field, want := range map[string]string{
+		"qbitPassword": "qbit-password-xyz", "qbitApiKey": "qbt_key_xyz", "emulatedPassword": "emu-password-xyz",
+		"emulatedApiKey": "emu-key-xyz", "sabApiKey": "sab-key-xyz", "emulatedSabApiKey": "emu-sab-key-xyz", "holyarrsApiKey": "holyarrs-key-xyz",
+	} {
+		if o[field] != want {
+			t.Errorf("%s = %v, want %q", field, o[field], want)
+		}
+	}
+	if key, _, _ := cfg.SecretKey(); o["encryptionKey"] != key || key == "" {
+		t.Fatalf("the key-file encryption key is included: %v", o["encryptionKey"])
+	}
+
+	// not for a browser that is not signed in, and not without re-typing the password
+	stranger := newBrowser(t, srv.URL)
+	if code, _, _ := stranger.call("POST", "/api/secrets/reveal-all", map[string]string{"password": "correct horse"}); code != 401 {
+		t.Fatalf("a stranger: %d", code)
+	}
+	// and the values are in no other response
+	for _, p := range []string{"/api/clients", "/api/health", "/api/holyarrs", "/api/profiles", "/api/secrets", "/api/requests"} {
+		_, r, _ := b.call("GET", p, nil)
+		for _, secret := range []string{"qbit-password-xyz", "qbt_key_xyz", "emu-password-xyz", "emu-key-xyz", "sab-key-xyz", "holyarrs-key-xyz"} {
+			if strings.Contains(r["_raw"].(string), secret) {
+				t.Fatalf("%s leaks %q", p, secret)
+			}
+		}
+	}
+}
+
+func TestRevealAllWorksWithAnEnvironmentPasswordAndIsRateLimited(t *testing.T) {
+	t.Setenv("GUI_PASSWORD", "from-compose-file")
+	srv, cfg, _ := setup(t)
+	cfg.Update(func(s *config.Settings) { s.Sab = config.Sab{URL: "http://127.0.0.1:1", APIKey: "sab-key-xyz"} })
+	b := newBrowser(t, srv.URL)
+	b.call("POST", "/api/auth/login", map[string]string{"password": "from-compose-file"})
+
+	for i := 0; i < 5; i++ {
+		if code, _, _ := b.call("POST", "/api/secrets/reveal-all", map[string]string{"password": "wrong"}); code != 403 {
+			t.Fatalf("attempt %d: %d", i, code)
+		}
+	}
+	// guessing the password through this route is slowed down like signing in is
+	if code, _, hdr := b.call("POST", "/api/secrets/reveal-all", map[string]string{"password": "from-compose-file"}); code != http.StatusTooManyRequests || hdr.Get("Retry-After") == "" {
+		t.Fatalf("lockout: %d", code)
 	}
 }

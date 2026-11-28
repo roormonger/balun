@@ -78,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/password/remove", s.authRemovePassword)
 	mux.HandleFunc("GET /api/secrets", s.getSecretKeyStatus)
 	mux.HandleFunc("POST /api/secrets/reveal", s.revealSecretKey)
+	mux.HandleFunc("POST /api/secrets/reveal-all", s.revealAllSecrets)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/clients", s.clients)
 	mux.HandleFunc("PUT /api/clients/qbit", s.saveQbit)

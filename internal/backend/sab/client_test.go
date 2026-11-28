@@ -2,6 +2,8 @@ package sab_test
 
 import (
 	"context"
+	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -62,5 +64,33 @@ func TestWrongKeyAndBadURL(t *testing.T) {
 	cl2, _ := sab.New(fake.URL+"/sabnzbd", testutil.SabKey)
 	if v, err := cl2.Version(context.Background()); err != nil || v == "" {
 		t.Fatalf("url base: %q %v", v, err)
+	}
+}
+
+// SABnzbd takes its key in the address, so a network error must never carry it out.
+func TestErrorsNeverCarryTheAPIKey(t *testing.T) {
+	const key = "super-secret-sab-key-1234"
+	cl, _ := sab.New("http://127.0.0.1:1", key) // nothing listens there
+	for name, err := range map[string]error{
+		"version":    func() error { _, e := cl.Version(context.Background()); return e }(),
+		"categories": func() error { _, e := cl.Categories(context.Background()); return e }(),
+		"jobs":       func() error { _, e := cl.JobsInCategory(context.Background(), "x"); return e }(),
+	} {
+		if err == nil || strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "cannot reach SABnzbd") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	resp, err := cl.Forward(context.Background(), "GET", url.Values{"mode": {"queue"}}, nil, nil)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err == nil || strings.Contains(err.Error(), key) {
+		t.Fatalf("forward: %v", err)
+	}
+	// and the original error is still there for errors.Is
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := cl.Version(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cause must stay reachable: %v", err)
 	}
 }

@@ -205,3 +205,20 @@ func TestBackendNotConfigured(t *testing.T) {
 		t.Fatalf("got %d", code)
 	}
 }
+
+// If the real SABnzbd is unreachable, the manager and the request log learn that, but never the real key.
+func TestBackendDownNeverLeaksTheRealKey(t *testing.T) {
+	e := setup(t)
+	e.fake.Close() // the real SABnzbd goes away
+	code, body, _ := e.get(t, "/api?mode=queue&output=json&apikey="+holyKey)
+	if code != http.StatusBadGateway || strings.Contains(body, testutil.SabKey) || strings.Contains(body, holyKey) {
+		t.Fatalf("response: %d %q", code, body)
+	}
+	reqs, _ := e.st.ListRequests(5)
+	for _, r := range reqs {
+		all := r.Path + r.Query + r.Note + r.Detail
+		if strings.Contains(all, testutil.SabKey) || strings.Contains(all, holyKey) {
+			t.Fatalf("the log leaks a key: %+v", r)
+		}
+	}
+}

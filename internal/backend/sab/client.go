@@ -99,7 +99,30 @@ func (c *Client) Forward(ctx context.Context, method string, query url.Values, h
 			req.Header.Add(k, v)
 		}
 	}
-	return c.hc.Do(req)
+	resp, err := c.hc.Do(req)
+	return resp, c.hideKey(err)
+}
+
+// keyHidden is an error whose text has the API key taken out. SABnzbd takes its key in the
+// query string, so a network error would otherwise carry it (it names the whole address).
+type keyHidden struct {
+	msg string
+	err error
+}
+
+func (e *keyHidden) Error() string { return e.msg }
+func (e *keyHidden) Unwrap() error { return e.err }
+
+// hideKey removes the real API key from an error before it can reach a log, the GUI or the manager.
+func (c *Client) hideKey(err error) error {
+	if err == nil || c.key == "" {
+		return err
+	}
+	msg := err.Error()
+	for _, k := range []string{c.key, url.QueryEscape(c.key)} {
+		msg = strings.ReplaceAll(msg, k, "<key>")
+	}
+	return &keyHidden{msg: msg, err: err}
 }
 
 // swapMultipartKey replaces an "apikey" form field inside a multipart body with the real

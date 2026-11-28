@@ -12,8 +12,8 @@ services:
       # - SECRET_KEY=a-long-random-string
       # Optional. Run as this user and group instead of root, so the files the app creates belong to
       # them (like the linuxserver.io images). Leave unset with rootless Docker: root there is you.
-      # - PUID=1000
-      # - PGID=1000
+      - PUID=1000
+      - PGID=1000
       # - UMASK=022
     runtime: nvidia
     ports:

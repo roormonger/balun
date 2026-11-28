@@ -317,3 +317,15 @@ export interface SecretKeyStatus {
   keyFile?: string
   canReveal: boolean
 }
+
+// Every stored password and key in plain text, after the GUI password was confirmed.
+export interface RevealedSecrets {
+  qbitPassword: string
+  qbitApiKey: string
+  emulatedPassword: string
+  emulatedApiKey: string
+  sabApiKey: string
+  emulatedSabApiKey: string
+  holyarrsApiKey: string
+  encryptionKey?: string
+}

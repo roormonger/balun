@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -35,6 +36,31 @@ func (s *Server) getSecretKeyStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildSecretKeyStatus())
 }
 
+// confirmPassword asks for the GUI password again before something sensitive is shown. It
+// writes the error response itself and reports whether to go on. A GUI password must be set:
+// without one, the GUI is open to anyone who can reach it, and secrets are never shown there.
+func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request, password string) bool {
+	if !s.auth.Status().Required {
+		writeErr(w, http.StatusForbidden, "set a GUI password first: stored keys and passwords are only shown to a signed-in user who confirms it")
+		return false
+	}
+	err := s.auth.Confirm(r.RemoteAddr, password)
+	var locked *auth.LockedError
+	switch {
+	case errors.As(err, &locked):
+		w.Header().Set("Retry-After", strconv.Itoa(int(locked.RetryAfter.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, err.Error())
+		return false
+	case errors.Is(err, auth.ErrWrongPassword):
+		writeErr(w, http.StatusForbidden, "wrong password")
+		return false
+	case err != nil:
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	return true
+}
+
 // revealSecretKey shows the encryption key to a signed-in user who confirms the GUI password.
 // The key is never written to a log, and the answer is not cached.
 func (s *Server) revealSecretKey(w http.ResponseWriter, r *http.Request) {
@@ -45,27 +71,54 @@ func (s *Server) revealSecretKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _, inFile := s.cfg.SecretKey()
-	switch {
-	case !inFile:
+	if !inFile {
 		writeErr(w, http.StatusBadRequest, "the key comes from the SECRET_KEY environment variable, so you already have it")
 		return
-	case !s.auth.Status().Required:
-		writeErr(w, http.StatusForbidden, "set a GUI password first: the key is only shown to a signed-in user who confirms it (or read the key file on the host)")
+	}
+	if !s.confirmPassword(w, r, f.Password) {
 		return
 	}
-	err := s.auth.Confirm(r.RemoteAddr, f.Password)
-	var locked *auth.LockedError
-	switch {
-	case errors.As(err, &locked):
-		w.Header().Set("Retry-After", strconv.Itoa(int(locked.RetryAfter.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, err.Error())
-		return
-	case errors.Is(err, auth.ErrWrongPassword):
-		writeErr(w, http.StatusForbidden, "wrong password")
-		return
-	case err != nil:
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
+	log.Printf("the encryption key was shown to %s", clientAddr(r))
 	writeJSON(w, http.StatusOK, map[string]string{"key": key, "line": "SECRET_KEY=" + key})
+}
+
+func clientAddr(r *http.Request) string { return r.RemoteAddr }
+
+// revealedSecrets is every stored credential in plain text, for the Settings page's "Reveal keys".
+type revealedSecrets struct {
+	QbitPassword      string `json:"qbitPassword"`
+	QbitAPIKey        string `json:"qbitApiKey"`
+	EmulatedPassword  string `json:"emulatedPassword"`
+	EmulatedAPIKey    string `json:"emulatedApiKey"`
+	SabAPIKey         string `json:"sabApiKey"`
+	EmulatedSabAPIKey string `json:"emulatedSabApiKey"`
+	HolyArrsAPIKey    string `json:"holyarrsApiKey"`
+	// EncryptionKey is set only when the key lives in the key file (otherwise the user has it already).
+	EncryptionKey string `json:"encryptionKey,omitempty"`
+}
+
+// revealAllSecrets returns every stored password and key after the GUI password is confirmed.
+// The response is not cached, and nothing but the fact of the request is logged.
+func (s *Server) revealAllSecrets(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	if !s.confirmPassword(w, r, f.Password) {
+		return
+	}
+	c := s.cfg.Get()
+	out := revealedSecrets{
+		QbitPassword: c.Qbit.Password, QbitAPIKey: c.Qbit.APIKey,
+		EmulatedPassword: c.Emulated.Password, EmulatedAPIKey: c.Emulated.APIKey,
+		SabAPIKey: c.Sab.APIKey, EmulatedSabAPIKey: c.EmulatedSab.APIKey,
+		HolyArrsAPIKey: c.HolyArrs.APIKey,
+	}
+	if key, _, ok := s.cfg.SecretKey(); ok {
+		out.EncryptionKey = key
+	}
+	log.Printf("the stored keys and passwords were shown to %s", clientAddr(r))
+	writeJSON(w, http.StatusOK, out)
 }

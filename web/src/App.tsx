@@ -93,7 +93,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Jobs />} />
           <Route path="/profiles" element={<Profiles />} />
-          <Route path="/settings" element={<Settings onAuthChange={refresh} />} />
+          <Route path="/settings" element={<Settings onAuthChange={refresh} authRequired={status.required} />} />
           <Route path="/clients" element={<Navigate to="/settings" replace />} />
           <Route path="/log" element={<RequestLog />} />
           <Route path="/health" element={<Health />} />

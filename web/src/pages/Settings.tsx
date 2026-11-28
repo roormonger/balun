@@ -1,18 +1,99 @@
-import { Alert, Button, Card, Chip, Input, Label, Spinner, TextField, toast } from '@heroui/react'
-import { useState } from 'react'
-import { api, errMsg, type AuthStatus, type ClientsView, type SecretKeyStatus, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport } from '../api'
+import { Alert, Button, Card, Chip, Input, Label, Modal, Spinner, TextField, toast } from '@heroui/react'
+import { createContext, useContext, useEffect, useState, type FormEvent } from 'react'
+import { api, errMsg, type AuthStatus, type ClientsView, type SecretKeyStatus, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport, type RevealedSecrets } from '../api'
 import { Num, Pick } from '../components/Form'
 import { MappingResult } from '../components/PathChecks'
 import { usePoll } from '../usePoll'
 import { ErrorAlert } from './Jobs'
 
-export default function Settings({ onAuthChange }: { onAuthChange: () => void }) {
+export default function Settings({ onAuthChange, authRequired }: { onAuthChange: () => void; authRequired: boolean }) {
   const { data, error, setData } = usePoll<ClientsView>('/clients')
   if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
-  return <SettingsForm view={data} onView={setData} onAuthChange={onAuthChange} />
+  return <SettingsForm view={data} onView={setData} onAuthChange={onAuthChange} authRequired={authRequired} />
+}
+
+// The dialog that asks for the GUI password before every stored key and password is shown.
+function RevealDialog({ isOpen, onClose, onRevealed }: { isOpen: boolean; onClose: () => void; onRevealed: (r: RevealedSecrets) => void }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const r = await api<RevealedSecrets>('POST', '/secrets/reveal-all', { password })
+      setPassword('')
+      onRevealed(r)
+    } catch (err) {
+      setError(errMsg(err))
+      setPassword('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal.Backdrop
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open) {
+          setPassword('')
+          setError('')
+          onClose()
+        }
+      }}
+    >
+      <Modal.Container>
+        <Modal.Dialog className="sm:max-w-sm">
+          <Modal.CloseTrigger />
+          <form onSubmit={submit}>
+            <Modal.Header>
+              <Modal.Heading>Reveal keys</Modal.Heading>
+              <p className="mt-1 text-sm text-muted">
+                Enter the GUI password to show every saved password and API key on this page. They stay shown until you leave the page.
+              </p>
+            </Modal.Header>
+            <Modal.Body className="flex flex-col gap-3 p-6">
+              <TextField value={password} onChange={setPassword} type="password" autoFocus>
+                <Label>GUI password</Label>
+                <Input variant="secondary" autoComplete="current-password" />
+              </TextField>
+              {error && <p className="text-sm text-danger">{error}</p>}
+            </Modal.Body>
+            <Modal.Footer>
+              <Button slot="close" variant="secondary" type="button">
+                Cancel
+              </Button>
+              <Button type="submit" isPending={busy} isDisabled={password === ''}>
+                Reveal
+              </Button>
+            </Modal.Footer>
+          </form>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  )
 }
 
 const cleaned = (rs: PathRule[]) => rs.filter((r) => r.client || r.app)
+
+// "Reveal keys" fills this in (after the GUI password was confirmed). It lives in the Settings page's
+// state, so leaving the page forgets it.
+const RevealContext = createContext<RevealedSecrets | null>(null)
+const useRevealed = () => useContext(RevealContext)
+
+// A hidden field: empty (password-style) normally, showing the stored value while keys are revealed.
+function useSecretField(revealed: string | undefined) {
+  const [value, setValue] = useState('')
+  useEffect(() => setValue(revealed ?? ''), [revealed])
+  // After a save: clear what was typed, unless the keys are on show (then the field keeps its value).
+  const afterSave = () => {
+    if (revealed === undefined) setValue('')
+  }
+  return { value, setValue, afterSave, type: revealed === undefined ? ('password' as const) : ('text' as const), hint: revealed === undefined }
+}
 
 // A random key for the emulated SABnzbd (letters and digits only, so it is URL-safe).
 function generateKey(): string {
@@ -156,9 +237,10 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
   const [url, setUrl] = useState(q.url)
   const [method, setMethod] = useState<'password' | 'key'>(q.method)
   const [user, setUser] = useState(q.username)
-  const [pass, setPass] = useState('')
-  const [key, setKey] = useState('')
-  const body = { url, method, username: user, password: pass, apiKey: key }
+  const r = useRevealed()
+  const passF = useSecretField(r?.qbitPassword)
+  const keyF = useSecretField(r?.qbitApiKey)
+  const body = { url, method, username: user, password: passF.value, apiKey: keyF.value }
   return (
     <Card>
       <Card.Header>
@@ -187,14 +269,14 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
                 <Label>Username</Label>
                 <Input variant="secondary" autoComplete="off" />
               </TextField>
-              <TextField value={pass} onChange={setPass} type="password">
-                <Label>Password {q.hasPassword && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+              <TextField value={passF.value} onChange={passF.setValue} type={passF.type}>
+                <Label>Password {q.hasPassword && passF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
                 <Input variant="secondary" autoComplete="new-password" />
               </TextField>
             </>
           ) : (
-            <TextField value={key} onChange={setKey} type="password">
-              <Label>API key {q.hasApiKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+            <TextField value={keyF.value} onChange={keyF.setValue} type={keyF.type}>
+              <Label>API key {q.hasApiKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
               <Input variant="secondary" autoComplete="new-password" />
               <p className="text-xs text-muted">Make one in qBittorrent under Options &gt; Web UI.</p>
             </TextField>
@@ -205,8 +287,8 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
               onPress={() =>
                 run('save', 'Saved.', () =>
                   api<ClientsView>('PUT', '/clients/qbit', body).then((v) => {
-                    setPass('')
-                    setKey('')
+                    passF.afterSave()
+                    keyF.afterSave()
                     return v
                   }),
                 )
@@ -241,7 +323,7 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
   const sb = view.sab
   const { busy, run } = useRun(onView)
   const [url, setUrl] = useState(sb.url)
-  const [key, setKey] = useState('')
+  const keyF = useSecretField(useRevealed()?.sabApiKey)
   return (
     <Card>
       <Card.Header>
@@ -257,8 +339,8 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
             <Label>URL</Label>
             <Input variant="secondary" placeholder="http://sabnzbd:8080" />
           </TextField>
-          <TextField value={key} onChange={setKey} type="password">
-            <Label>API key {sb.hasKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+          <TextField value={keyF.value} onChange={keyF.setValue} type={keyF.type}>
+            <Label>API key {sb.hasKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
             <Input variant="secondary" autoComplete="new-password" />
           </TextField>
           <div className="flex gap-2">
@@ -266,8 +348,8 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
               isPending={busy === 'save'}
               onPress={() =>
                 run('save', 'Saved.', () =>
-                  api<ClientsView>('PUT', '/clients/sab', { url, apiKey: key }).then((v) => {
-                    setKey('')
+                  api<ClientsView>('PUT', '/clients/sab', { url, apiKey: keyF.value }).then((v) => {
+                    keyF.afterSave()
                     return v
                   }),
                 )
@@ -280,7 +362,7 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
               isPending={busy === 'test'}
               onPress={() =>
                 run('test', '', () =>
-                  api<{ version: string }>('POST', '/clients/sab/test', { url, apiKey: key }).then(
+                  api<{ version: string }>('POST', '/clients/sab/test', { url, apiKey: keyF.value }).then(
                     (r) => `Connected to SABnzbd ${r.version} (not saved yet; press Save)`,
                   ),
                 )
@@ -321,9 +403,10 @@ function Addresses({ paths, port, hostName }: { paths: string[]; port: string; h
 function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView) => void }) {
   const { busy, run } = useRun(onView)
   const [user, setUser] = useState(view.emulated.username)
-  const [pass, setPass] = useState('')
-  const [qkey, setQkey] = useState('')
-  const [key, setKey] = useState('')
+  const r = useRevealed()
+  const passF = useSecretField(r?.emulatedPassword)
+  const qkeyF = useSecretField(r?.emulatedApiKey)
+  const keyF = useSecretField(r?.emulatedSabApiKey)
   return (
     <Card>
       <Card.Header>
@@ -341,16 +424,17 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             <Label>Username for HolyArrs</Label>
             <Input variant="secondary" autoComplete="off" />
           </TextField>
-          <TextField value={pass} onChange={setPass} type="password">
+          <TextField value={passF.value} onChange={passF.setValue} type={passF.type}>
             <Label>
-              Password for HolyArrs {view.emulated.hasPassword && <span className="text-muted">(saved; leave blank to keep it)</span>}
+              Password for HolyArrs{' '}
+              {view.emulated.hasPassword && passF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}
             </Label>
             <Input variant="secondary" autoComplete="new-password" />
           </TextField>
-          <TextField value={qkey} onChange={setQkey}>
+          <TextField value={qkeyF.value} onChange={qkeyF.setValue}>
             <Label>
               API key for HolyArrs (optional){' '}
-              {view.emulated.hasApiKey && <span className="text-muted">(saved; leave blank to keep it)</span>}
+              {view.emulated.hasApiKey && qkeyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}
             </Label>
             <Input variant="secondary" autoComplete="off" />
             <p className="text-xs text-muted">
@@ -362,9 +446,9 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
               isPending={busy === 'emu'}
               onPress={() =>
                 run('emu', 'Saved the credentials HolyArrs will use.', () =>
-                  api<ClientsView>('PUT', '/clients/emulated', { username: user, password: pass, apiKey: qkey }).then((v) => {
-                    setPass('')
-                    setQkey('')
+                  api<ClientsView>('PUT', '/clients/emulated', { username: user, password: passF.value, apiKey: qkeyF.value }).then((v) => {
+                    passF.afterSave()
+                    qkeyF.afterSave()
                     return v
                   }),
                 )
@@ -372,18 +456,20 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             >
               Save
             </Button>
-            <Button variant="secondary" onPress={() => setQkey('qbt_' + generateKey())}>
+            <Button variant="secondary" onPress={() => qkeyF.setValue('qbt_' + generateKey())}>
               Generate key
             </Button>
           </div>
-          {qkey && <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards.</p>}
+          {qkeyF.value && qkeyF.hint && (
+            <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards (unless you reveal keys).</p>
+          )}
         </div>
 
         <div className="flex flex-col gap-3 border-t border-separator pt-5">
           <Heading>SABnzbd downloader</Heading>
           <Addresses paths={['/sab', '/sabnzbd']} port={view.front.sabPort} hostName={view.front.host} />
-          <TextField value={key} onChange={setKey}>
-            <Label>API key for HolyArrs {view.emulatedSab.hasKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+          <TextField value={keyF.value} onChange={keyF.setValue}>
+            <Label>API key for HolyArrs {view.emulatedSab.hasKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
             <Input variant="secondary" autoComplete="off" />
           </TextField>
           <div className="flex gap-2">
@@ -391,8 +477,8 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
               isPending={busy === 'esab'}
               onPress={() =>
                 run('esab', 'Saved the API key HolyArrs will use.', () =>
-                  api<ClientsView>('PUT', '/clients/emulated-sab', { apiKey: key }).then((v) => {
-                    setKey('')
+                  api<ClientsView>('PUT', '/clients/emulated-sab', { apiKey: keyF.value }).then((v) => {
+                    keyF.afterSave()
                     return v
                   }),
                 )
@@ -400,11 +486,13 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             >
               Save
             </Button>
-            <Button variant="secondary" onPress={() => setKey(generateKey())}>
+            <Button variant="secondary" onPress={() => keyF.setValue(generateKey())}>
               Generate
             </Button>
           </div>
-          {key && <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards.</p>}
+          {keyF.value && keyF.hint && (
+            <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards (unless you reveal keys).</p>
+          )}
         </div>
 
         <HolyArrsApiSection />
@@ -423,15 +511,15 @@ function HolyArrsApiSection() {
 
 function HolyArrsApiForm({ view, onView }: { view: HolyArrsView; onView: (v: HolyArrsView) => void }) {
   const [url, setUrl] = useState(view.url)
-  const [key, setKey] = useState('')
+  const keyF = useSecretField(useRevealed()?.holyarrsApiKey)
   const [busy, setBusy] = useState('')
   const [report, setReport] = useState<HolyArrsReport | null>(null)
 
   async function save(remove = false) {
     setBusy(remove ? 'remove' : 'save')
     try {
-      const v = await api<HolyArrsView>('PUT', '/holyarrs', { url: remove ? '' : url, apiKey: remove ? '' : key })
-      setKey('')
+      const v = await api<HolyArrsView>('PUT', '/holyarrs', { url: remove ? '' : url, apiKey: remove ? '' : keyF.value })
+      keyF.afterSave()
       setReport(null)
       if (remove) setUrl('')
       onView(v)
@@ -446,7 +534,7 @@ function HolyArrsApiForm({ view, onView }: { view: HolyArrsView; onView: (v: Hol
   async function test() {
     setBusy('test')
     try {
-      setReport(await api<HolyArrsReport>('POST', '/holyarrs/test', { url, apiKey: key }))
+      setReport(await api<HolyArrsReport>('POST', '/holyarrs/test', { url, apiKey: keyF.value }))
     } catch (e) {
       toast.danger(errMsg(e))
     } finally {
@@ -466,8 +554,8 @@ function HolyArrsApiForm({ view, onView }: { view: HolyArrsView; onView: (v: Hol
         <Input variant="secondary" placeholder="http://192.168.1.10:6262" />
         <p className="text-xs text-muted">If HolyArrs runs under a URL base, add it: http://host:6262/holyarrs</p>
       </TextField>
-      <TextField value={key} onChange={setKey} type="password">
-        <Label>API key {view.hasKey && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+      <TextField value={keyF.value} onChange={keyF.setValue} type={keyF.type}>
+        <Label>API key {view.hasKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
         <Input variant="secondary" autoComplete="new-password" />
       </TextField>
       <div className="flex flex-wrap gap-2">
@@ -598,9 +686,13 @@ function SecurityCard({ onAuthChange }: { onAuthChange: () => void }) {
 // an environment variable (a secret or .env file) so it is kept outside the data folder.
 function EncryptionKeySection() {
   const { data } = usePoll<SecretKeyStatus>('/secrets')
+  const revealedKey = useRevealed()?.encryptionKey
   const [password, setPassword] = useState('')
-  const [line, setLine] = useState('')
+  const [shown, setShown] = useState('')
   const [busy, setBusy] = useState(false)
+  // With "Reveal keys" on, the key is shown as well (it is shown by its own password prompt otherwise).
+  const line = shown || (revealedKey ? 'SECRET_KEY=' + revealedKey : '')
+  const setLine = setShown
   if (!data) return null
 
   async function reveal() {
@@ -755,8 +847,22 @@ function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSett
   )
 }
 
-function SettingsForm({ view, onView, onAuthChange }: { view: ClientsView; onView: (v: ClientsView) => void; onAuthChange: () => void }) {
+function SettingsForm({
+  view,
+  onView,
+  onAuthChange,
+  authRequired,
+}: {
+  view: ClientsView
+  onView: (v: ClientsView) => void
+  onAuthChange: () => void
+  authRequired: boolean
+}) {
+  // Kept in this component's state only: leaving the Settings page forgets the revealed keys.
+  const [revealed, setRevealed] = useState<RevealedSecrets | null>(null)
+  const [asking, setAsking] = useState(false)
   return (
+    <RevealContext.Provider value={revealed}>
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -784,6 +890,36 @@ function SettingsForm({ view, onView, onAuthChange }: { view: ClientsView; onVie
         )}
       </div>
 
+      <div className="flex flex-wrap items-center gap-3">
+        {revealed ? (
+          <>
+            <Button variant="secondary" onPress={() => setRevealed(null)}>
+              Hide keys
+            </Button>
+            <span className="text-sm text-warning">Keys and passwords are shown until you leave this page.</span>
+          </>
+        ) : authRequired ? (
+          <Button variant="secondary" onPress={() => setAsking(true)}>
+            Reveal keys
+          </Button>
+        ) : (
+          <>
+            <Button variant="secondary" isDisabled>
+              Reveal keys
+            </Button>
+            <span className="text-sm text-muted">Set a GUI password (Security, below) first: keys are only shown to a signed-in user who confirms it.</span>
+          </>
+        )}
+      </div>
+      <RevealDialog
+        isOpen={asking}
+        onClose={() => setAsking(false)}
+        onRevealed={(r) => {
+          setRevealed(r)
+          setAsking(false)
+        }}
+      />
+
       {/* Two columns on a normal wide screen, all four in a row on an ultrawide one. */}
       <div className="grid grid-cols-1 items-start gap-5 xl:max-ultra:grid-cols-2 ultra:grid-cols-4">
         <QbitCard view={view} onView={onView} />
@@ -795,5 +931,6 @@ function SettingsForm({ view, onView, onAuthChange }: { view: ClientsView; onVie
         </div>
       </div>
     </div>
+    </RevealContext.Provider>
   )
 }
