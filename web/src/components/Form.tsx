@@ -17,7 +17,7 @@ export function Section({ title, description, children }: { title: string; descr
 
 export function Toggle({ label, description, on, onChange }: { label: string; description?: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-0.5">
       <Switch isSelected={on} onChange={onChange}>
         <Switch.Content>
           <Switch.Control>
@@ -26,14 +26,14 @@ export function Toggle({ label, description, on, onChange }: { label: string; de
           {label}
         </Switch.Content>
       </Switch>
-      {description && <p className="ml-12 text-sm text-muted">{description}</p>}
+      {description && <p className="ml-12 text-xs text-muted">{description}</p>}
     </div>
   )
 }
 
-export function Num({ label, hint, min, max, value, onChange }: { label: string; hint?: string; min: number; max: number; value: number; onChange: (v: number) => void }) {
+export function Num({ label, hint, min, max, value, onChange, className = 'w-48' }: { className?: string; label: string; hint?: string; min: number; max: number; value: number; onChange: (v: number) => void }) {
   return (
-    <NumberField className="w-48" minValue={min} maxValue={max} value={value} onChange={(v) => onChange(Number.isNaN(v) ? min : v)}>
+    <NumberField className={className} minValue={min} maxValue={max} value={value} onChange={(v) => onChange(Number.isNaN(v) ? min : v)}>
       <Label>{label}</Label>
       <NumberField.Group>
         <NumberField.DecrementButton />
@@ -45,9 +45,9 @@ export function Num({ label, hint, min, max, value, onChange }: { label: string;
   )
 }
 
-export function Pick({ label, hint, value, options, onChange }: { label: string; hint?: string; value: string; options: { id: string; label: string }[]; onChange: (v: string) => void }) {
+export function Pick({ label, hint, value, options, onChange, className = 'max-w-md' }: { className?: string; label: string; hint?: string; value: string; options: { id: string; label: string }[]; onChange: (v: string) => void }) {
   return (
-    <Select className="max-w-md" variant="secondary" value={value} onChange={(k) => onChange(String(k))}>
+    <Select className={className} variant="secondary" value={value} onChange={(k) => onChange(String(k))}>
       <Label>{label}</Label>
       <Select.Trigger>
         <Select.Value />

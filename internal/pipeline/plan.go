@@ -40,6 +40,10 @@ type VideoPlan struct {
 	PixFmt   string `json:"pixFmt"`  // yuv420p | p010le
 	QP       int    `json:"qp"`
 	Preset   string `json:"preset"`
+	// Filters on the picture (only when Encode is true).
+	Deinterlace bool   `json:"deinterlace,omitempty"`
+	Crop        string `json:"crop,omitempty"` // a crop filter, set after black bars are detected
+	MaxHeight   int    `json:"maxHeight,omitempty"`
 	// Colour tags carried over for HDR.
 	ColorPrimaries string `json:"colorPrimaries,omitempty"`
 	ColorTransfer  string `json:"colorTransfer,omitempty"`
@@ -97,6 +101,19 @@ func keepTracks(all []ffmpeg.Stream, keep []string, keepAll bool) []ffmpeg.Strea
 		return all
 	}
 	return out
+}
+
+func isCommentary(s ffmpeg.Stream) bool {
+	return s.Comment || strings.Contains(strings.ToLower(s.Title), "commentary")
+}
+
+// imageSub reports whether a subtitle codec is made of pictures rather than text.
+func imageSub(codec string) bool {
+	switch codec {
+	case "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub":
+		return true
+	}
+	return false
 }
 
 func lossless(s ffmpeg.Stream) bool {
@@ -190,6 +207,16 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 			}
 		}
 	}
+	if p.Video.MaxHeight > 0 && v.Height > p.Video.MaxHeight {
+		plan.Video.MaxHeight = p.Video.MaxHeight
+		if !plan.Video.Encode {
+			plan.Video.Encode = true
+			plan.Notes = append(plan.Notes, fmt.Sprintf("HEVC source taller than %dp is re-encoded to shrink it", p.Video.MaxHeight))
+		}
+	}
+	if plan.Video.Encode && p.Video.Deinterlace && v.Interlaced {
+		plan.Video.Deinterlace = true
+	}
 	if v.HDR10() || v.ColorTransfer == "arib-std-b67" {
 		plan.Video.HDR = true
 		plan.Video.Profile, plan.Video.PixFmt = "main10", "p010le"
@@ -198,11 +225,26 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 		plan.Video.ColorSpace = firstNonEmpty(v.ColorSpace, "bt2020nc")
 	} else {
 		plan.Video.Profile, plan.Video.PixFmt = "main", "yuv420p"
+		if p.Video.TenBitSDR {
+			plan.Video.Profile, plan.Video.PixFmt = "main10", "p010le"
+		}
 	}
 
 	// Audio.
 	allAudio := info.Audio()
 	keptAudio := keepTracks(allAudio, p.Languages.Keep, p.Languages.KeepAllIfNoMatch)
+	if p.Audio.DropCommentary {
+		var main []ffmpeg.Stream
+		for _, a := range keptAudio {
+			if !isCommentary(a) {
+				main = append(main, a)
+			}
+		}
+		if len(main) > 0 && len(main) < len(keptAudio) {
+			plan.Notes = append(plan.Notes, fmt.Sprintf("%d commentary track(s) dropped", len(keptAudio)-len(main)))
+			keptAudio = main
+		}
+	}
 	var out []AudioOut
 	for _, a := range keptAudio {
 		out = append(out, AudioOut{SrcIndex: a.Index, Mode: "copy", Lang: lang(a), Layout: a.Layout, Channels: a.Channels, Codec: a.Codec})
@@ -235,7 +277,15 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 	// Subtitles.
 	allSubs := info.Subtitles()
 	var subs []SubOut
-	for _, s := range keepTracks(allSubs, p.Languages.Keep, p.Languages.KeepAllIfNoMatch) {
+	keptSubs := keepTracks(allSubs, p.Languages.Keep, p.Languages.KeepAllIfNoMatch)
+	if p.Subtitles.Mode == "none" {
+		keptSubs = nil
+	}
+	for _, s := range keptSubs {
+		if p.Subtitles.Mode == "text_only" && imageSub(s.Codec) {
+			plan.Notes = append(plan.Notes, fmt.Sprintf("picture subtitle track %d (%s) dropped", s.Index, s.Codec))
+			continue
+		}
 		switch s.Codec {
 		case "eia_608", "cc_dec", "dvb_teletext", "bin_data":
 			plan.Notes = append(plan.Notes, fmt.Sprintf("subtitle track %d (%s) cannot go into mkv and was dropped", s.Index, s.Codec))
@@ -296,8 +346,25 @@ func (p Plan) Describe() []string {
 		out = append(out, "video: copied as it is (already HEVC)")
 	case v.HDR:
 		out = append(out, fmt.Sprintf("video: encode to HEVC 10-bit HDR, QP %d, preset %s", v.QP, v.Preset))
+	case v.PixFmt == "p010le":
+		out = append(out, fmt.Sprintf("video: encode to HEVC 10-bit SDR, QP %d, preset %s", v.QP, v.Preset))
 	default:
 		out = append(out, fmt.Sprintf("video: encode to HEVC 8-bit SDR, QP %d, preset %s", v.QP, v.Preset))
+	}
+	var fx []string
+	if v.Encode {
+		if v.Deinterlace {
+			fx = append(fx, "deinterlace")
+		}
+		if v.Crop != "" {
+			fx = append(fx, "crop black bars ("+v.Crop+")")
+		}
+		if v.MaxHeight > 0 {
+			fx = append(fx, fmt.Sprintf("limit to %dp", v.MaxHeight))
+		}
+	}
+	if len(fx) > 0 {
+		out = append(out, "video filters: "+strings.Join(fx, ", "))
 	}
 	for _, a := range p.Audio {
 		switch a.Mode {

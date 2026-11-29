@@ -53,7 +53,7 @@ func verify(ctx context.Context, tools *ffmpeg.Tools, src *ffmpeg.Info, srcSize 
 	}
 	if plan.Video.Encode {
 		want := "yuv420p"
-		if plan.Video.HDR {
+		if plan.Video.PixFmt == "p010le" {
 			want = "yuv420p10le"
 		}
 		if ov.PixFmt != want {

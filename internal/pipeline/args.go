@@ -22,11 +22,19 @@ type Options struct {
 // downmixFilter returns the audio filter that folds a multichannel layout down to stereo
 // with the dialogue (centre) channel lifted, or "" when the layout is unknown and the
 // plain `-ac 2` downmix should be used. UNVERIFIED: tune by ear.
-func downmixFilter(layout, mode string) string {
+func downmixFilter(layout, mode string, normalize bool) string {
+	// loudnorm resamples to 192 kHz internally, so bring it back down afterwards.
+	const loud = ",loudnorm=I=-16:LRA=11:TP=-1.5,aresample=48000"
 	if mode != "dialogue_boost" {
+		if normalize {
+			return "aformat=channel_layouts=stereo" + loud
+		}
 		return ""
 	}
-	const norm = ",dynaudnorm=f=150:g=15"
+	norm := ",dynaudnorm=f=150:g=15"
+	if normalize {
+		norm = loud
+	}
 	l := strings.ToLower(layout)
 	switch {
 	case strings.HasPrefix(l, "5.1(side)"):
@@ -48,6 +56,9 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 	if hw {
 		a = append(a, "-hwaccel", "cuda")
 	}
+	if p.Tidy.FixTimestamps {
+		a = append(a, "-fflags", "+genpts")
+	}
 	a = append(a, "-i", src)
 
 	m := func(idx int) { a = append(a, "-map", "0:"+strconv.Itoa(idx)) }
@@ -61,7 +72,11 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 	for _, t := range plan.Attach {
 		m(t)
 	}
-	a = append(a, "-map_chapters", "0", "-map_metadata", "0")
+	chapters := "0"
+	if p.Tidy.DropChapters {
+		chapters = "-1"
+	}
+	a = append(a, "-map_chapters", chapters, "-map_metadata", "0")
 
 	// Video.
 	v := plan.Video
@@ -69,9 +84,15 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 	case !v.Encode:
 		a = append(a, "-c:v", "copy")
 	case opt.Encoder == EncoderSoftware:
+		if vf := videoFilters(v); vf != "" {
+			a = append(a, "-vf", vf)
+		}
 		a = append(a, "-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", pixFmtSoftware(v.PixFmt),
 			"-x265-params", "log-level=error")
 	default:
+		if vf := videoFilters(v); vf != "" {
+			a = append(a, "-vf", vf)
+		}
 		a = append(a, "-c:v", "hevc_nvenc", "-preset", v.Preset, "-rc", "constqp", "-qp", strconv.Itoa(v.QP),
 			"-profile:v", v.Profile, "-pix_fmt", v.PixFmt)
 	}
@@ -84,7 +105,7 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 		idx := strconv.Itoa(i)
 		if au.Mode == "stereo_aac" {
 			a = append(a, "-c:a:"+idx, "aac", "-b:a:"+idx, strconv.Itoa(p.Stereo.BitrateK)+"k")
-			if f := downmixFilter(au.Layout, p.Stereo.Downmix); f != "" {
+			if f := downmixFilter(au.Layout, p.Stereo.Downmix, p.Stereo.Normalize); f != "" {
 				a = append(a, "-filter:a:"+idx, f)
 			} else {
 				a = append(a, "-ac:a:"+idx, "2")
@@ -126,6 +147,22 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 		a = append(a, "-c:t", "copy")
 	}
 	return append(a, dst)
+}
+
+// videoFilters returns the -vf chain for an encoded video: deinterlace first, then crop
+// the bars, then shrink (never enlarging).
+func videoFilters(v VideoPlan) string {
+	var f []string
+	if v.Deinterlace {
+		f = append(f, "yadif=mode=0:deint=interlaced")
+	}
+	if v.Crop != "" {
+		f = append(f, v.Crop)
+	}
+	if v.MaxHeight > 0 {
+		f = append(f, "scale=-2:'min(ih,"+strconv.Itoa(v.MaxHeight)+")'")
+	}
+	return strings.Join(f, ",")
 }
 
 // pixFmtSoftware maps the NVENC pixel format name to the one libx265 takes.

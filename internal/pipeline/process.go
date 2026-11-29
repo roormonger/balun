@@ -126,6 +126,15 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	req.log(store.LevelInfo, "probe", "%s", describeSource(info))
 
 	plan := MakePlan(info, req.Profile)
+	if v := info.MainVideo(); v != nil && !plan.Skip && plan.Video.Encode && req.Profile.Video.CropBars && info.Duration > 0 {
+		req.progress(0, "detecting black bars")
+		if c, ok := tools.DetectCrop(ctx, req.Src, info.Duration, v.Width, v.Height); ok {
+			plan.Video.Crop = c.Filter()
+			req.log(store.LevelInfo, "plan", "black bars found: %dx%d becomes %dx%d", v.Width, v.Height, c.W, c.H)
+		} else if ctx.Err() == nil {
+			req.log(store.LevelInfo, "plan", "no black bars worth cropping")
+		}
+	}
 	res.Plan = plan
 	for _, l := range plan.Describe() {
 		req.log(store.LevelInfo, "plan", "%s", l)

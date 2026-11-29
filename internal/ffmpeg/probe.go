@@ -32,6 +32,8 @@ type Stream struct {
 	MimeType       string `json:"mimeType,omitempty"` // attachments: font/ttf, image/jpeg, ...
 	CoverArt       bool   `json:"coverArt,omitempty"` // a picture stored as a video stream
 	DolbyVision    bool   `json:"dolbyVision,omitempty"`
+	Interlaced     bool   `json:"interlaced,omitempty"`
+	Comment        bool   `json:"comment,omitempty"` // flagged as a commentary track
 }
 
 // Info is what ffprobe found in a file.
@@ -81,6 +83,7 @@ type rawProbe struct {
 		Width          int               `json:"width"`
 		Height         int               `json:"height"`
 		PixFmt         string            `json:"pix_fmt"`
+		FieldOrder     string            `json:"field_order"`
 		BitsPerRaw     string            `json:"bits_per_raw_sample"`
 		ColorTransfer  string            `json:"color_transfer"`
 		ColorPrimaries string            `json:"color_primaries"`
@@ -120,10 +123,12 @@ func ParseProbe(data []byte) (*Info, error) {
 			ColorTransfer: rs.ColorTransfer, ColorPrimaries: rs.ColorPrimaries, ColorSpace: rs.ColorSpace,
 			Channels: rs.Channels, Layout: rs.ChannelLayout,
 			Lang: strings.ToLower(rs.Tags["language"]), Title: rs.Tags["title"],
-			Default:  rs.Disposition["default"] == 1,
-			Forced:   rs.Disposition["forced"] == 1,
-			MimeType: strings.ToLower(rs.Tags["mimetype"]),
-			CoverArt: rs.Disposition["attached_pic"] == 1,
+			Default:    rs.Disposition["default"] == 1,
+			Forced:     rs.Disposition["forced"] == 1,
+			MimeType:   strings.ToLower(rs.Tags["mimetype"]),
+			CoverArt:   rs.Disposition["attached_pic"] == 1,
+			Comment:    rs.Disposition["comment"] == 1,
+			Interlaced: oneOfStr(rs.FieldOrder, "tt", "bb", "tb", "bt"),
 		}
 		s.BitRate, _ = strconv.ParseInt(rs.BitRate, 10, 64)
 		if s.Type == "video" {
@@ -163,4 +168,13 @@ func (t *Tools) Probe(ctx context.Context, path string) (*Info, error) {
 		return nil, fmt.Errorf("ffprobe could not read the file: %w", err)
 	}
 	return ParseProbe(out)
+}
+
+func oneOfStr(v string, allowed ...string) bool {
+	for _, a := range allowed {
+		if v == a {
+			return true
+		}
+	}
+	return false
 }

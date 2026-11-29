@@ -1,7 +1,7 @@
-import { Button, Description, Input, Label, ListBox, Modal, Select, TextField, toast } from '@heroui/react'
-import { useState } from 'react'
+import { Accordion, Button, Description, Input, Label, ListBox, Modal, Select, TextField, toast } from '@heroui/react'
+import { useState, type ReactNode } from 'react'
 import { api, errMsg, type Profile, type ProfilesView } from '../api'
-import { Group, Num, Pick, Toggle } from './Form'
+import { Num, Pick, Toggle } from './Form'
 
 const list = (s: string) => s.split(/[,\s]+/).filter(Boolean)
 
@@ -26,7 +26,7 @@ export function ProfileModal({
   return (
     <Modal.Backdrop isOpen={isOpen} onOpenChange={(open) => !open && onClose()} isDismissable={false}>
       <Modal.Container scroll="inside">
-        <Modal.Dialog className="sm:max-w-2xl">
+        <Modal.Dialog className="sm:max-w-5xl">
           <Form key={formKey} view={view} onView={onView} onClose={onClose} initial={profile ?? view.defaultProfile} isNew={profile === null} />
         </Modal.Dialog>
       </Modal.Container>
@@ -60,7 +60,7 @@ function CategoryPick({
     <div className="flex flex-col gap-1">
       {options.length > 0 ? (
         <Select
-          className="max-w-xs"
+          className="w-full"
           variant="secondary"
           placeholder="None"
           value={value || NONE}
@@ -163,175 +163,202 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
   return (
     <>
       <Modal.CloseTrigger />
-      <Modal.Header>
+      <Modal.Header className="pb-0">
         <Modal.Heading>{isNew ? 'New profile' : `Edit profile: ${initial.name}`}</Modal.Heading>
-        <p className="mt-1 text-sm text-muted">
-          A job gets the settings of the profile whose category it was downloaded with. Downloads in categories without a profile are left
-          alone.
-        </p>
+        <p className="mt-1 text-sm text-muted">A job gets the settings of the profile whose category it was downloaded with. Other downloads are left alone.</p>
       </Modal.Header>
-      <Modal.Body className="flex flex-col gap-5 p-6">
-        <Group title="Profile">
+      <Modal.Body className="flex flex-col gap-4 px-6 py-4">
+        <div className="grid gap-x-4 gap-y-3 md:grid-cols-2 lg:grid-cols-3">
           <TextField value={p.name} onChange={(v) => edit((c) => (c.name = v))}>
             <Label>Name</Label>
             <Input variant="secondary" placeholder="Movies" />
           </TextField>
-
-          <CategoryPick
-            label="Torrent category (qBittorrent)"
-            hint="Downloads with this category in qBittorrent use this profile. Use the same category on HolyArrs's qBittorrent downloader."
-            value={p.category}
-            categories={view.categories}
-            usedBy={usedBy}
-            error={view.categoriesError}
-            onChange={(v) => edit((c) => (c.category = v))}
-          />
-          {view.connected && (
-            <div className="flex items-end gap-2">
-              <TextField className="max-w-xs flex-1" value={newCat} onChange={setNewCat}>
-                <Label>Or create a new category in qBittorrent</Label>
-                <Input variant="secondary" placeholder="movies" />
-              </TextField>
-              <Button variant="secondary" isPending={busy === 'cat'} isDisabled={!newCat.trim()} onPress={createCategory}>
-                Create and use
-              </Button>
-            </div>
-          )}
+          <div className="flex flex-col gap-2">
+            <CategoryPick
+              label="Torrent category (qBittorrent)"
+              hint="Same category as on HolyArrs's downloader."
+              value={p.category}
+              categories={view.categories}
+              usedBy={usedBy}
+              error={view.categoriesError}
+              onChange={(v) => edit((c) => (c.category = v))}
+            />
+            {view.connected && (
+              <div className="flex items-end gap-2">
+                <TextField className="flex-1" value={newCat} onChange={setNewCat} aria-label="New qBittorrent category">
+                  <Input variant="secondary" placeholder="or create: movies" />
+                </TextField>
+                <Button size="sm" variant="secondary" isPending={busy === 'cat'} isDisabled={!newCat.trim()} onPress={createCategory}>
+                  Create
+                </Button>
+              </div>
+            )}
+          </div>
           <CategoryPick
             label="Usenet category (SABnzbd)"
-            hint="Downloads with this category in SABnzbd use this profile. Create the category in SABnzbd first (Config > Categories)."
+            hint="Create it in SABnzbd first. A profile needs a torrent or usenet category, or both."
             value={p.sabCategory}
             categories={view.sabCategories}
             usedBy={sabUsedBy}
             error={view.sabCategoriesError}
             onChange={(v) => edit((c) => (c.sabCategory = v))}
           />
-          <p className="text-sm text-muted">Pick a torrent category, a usenet category, or both. A profile needs at least one.</p>
-        </Group>
+        </div>
 
-        <Group title="Files and languages" description="Which files in a job get processed, and which audio and subtitle tracks stay.">
-          <TextField value={exts} onChange={setExts}>
-            <Label>File types to process</Label>
-            <Input variant="secondary" placeholder="mkv, mp4, m4v, avi, ts" />
-            <Description>Other files in a job (samples, extras, text files) are left alone.</Description>
-          </TextField>
-          <TextField value={langs} onChange={setLangs}>
-            <Label>Languages to keep</Label>
-            <Input variant="secondary" placeholder="eng, und" />
-            <Description>Three-letter codes. “und” keeps tracks with no language tag.</Description>
-          </TextField>
-          <Toggle
-            label="If no track matches, keep all tracks"
-            description="So a foreign film without an English track is not left silent."
-            on={p.languages.keepAllIfNoMatch}
-            onChange={(v) => edit((c) => (c.languages.keepAllIfNoMatch = v))}
-          />
-        </Group>
-
-        <Group
-          title="Video"
-          description="HEVC through the NVIDIA encoder. SDR is encoded at 8-bit and HDR10 at 10-bit with its colour data kept. Dolby Vision files are skipped and imported as they are."
-        >
-          <div className="flex flex-wrap gap-4">
-            <Num label="Quality (QP)" hint="Lower is better and bigger. 22 is the current setting." min={10} max={40} value={p.video.qp} onChange={(v) => edit((c) => (c.video.qp = v))} />
-            <Pick
-              label="Encoder preset"
-              hint="p1 fastest, p7 best quality."
-              value={p.video.preset}
-              options={['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].map((x) => ({ id: x, label: x }))}
-              onChange={(v) => edit((c) => (c.video.preset = v))}
-            />
-          </div>
-          <Pick
-            label="Files that are already HEVC"
-            hint="Copy keeps the video and still applies the language strip and stereo track."
-            value={p.video.hevcSource}
-            options={[
-              { id: 'copy', label: 'Copy the video, apply the other changes' },
-              { id: 'skip', label: 'Skip them entirely' },
-            ]}
-            onChange={(v) => edit((c) => (c.video.hevcSource = v))}
-          />
-          <Num
-            label="Re-encode HEVC above (Mbps)"
-            hint="0 means never. Set it to shrink very large HEVC remuxes."
-            min={0}
-            max={500}
-            value={p.video.hevcReencodeAboveMbps}
-            onChange={(v) => edit((c) => (c.video.hevcReencodeAboveMbps = v))}
-          />
-        </Group>
-
-        <Group title="Stereo audio track" description="An extra English stereo track so clients on stereo systems never make your media server transcode.">
-          <Toggle label="Add a stereo AAC track" on={p.stereo.enabled} onChange={(v) => edit((c) => (c.stereo.enabled = v))} />
-          {p.stereo.enabled && (
-            <>
-              <TextField value={p.stereo.title} onChange={(v) => edit((c) => (c.stereo.title = v))}>
-                <Label>Track title</Label>
-                <Input variant="secondary" />
-              </TextField>
-              <div className="flex flex-wrap gap-4">
-                <Num label="Bitrate (kbps)" min={64} max={640} value={p.stereo.bitrateK} onChange={(v) => edit((c) => (c.stereo.bitrateK = v))} />
-                <Pick
-                  label="Downmix"
-                  value={p.stereo.downmix}
-                  options={[
-                    { id: 'dialogue_boost', label: 'Dialogue boost' },
-                    { id: 'plain', label: 'Plain' },
-                  ]}
-                  onChange={(v) => edit((c) => (c.stereo.downmix = v))}
-                />
+        <Accordion allowsMultipleExpanded defaultExpandedKeys={['video', 'audio']} className="w-full">
+          <Panel id="video" title="Video" summary={`HEVC via NVENC · QP ${p.video.qp} · ${p.video.preset}`}>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Num className="w-full" label="Quality (QP)" hint="Lower = better, bigger." min={10} max={40} value={p.video.qp} onChange={(v) => edit((c) => (c.video.qp = v))} />
+              <Pick
+                className="w-full"
+                label="Encoder preset"
+                hint="p1 fastest, p7 best."
+                value={p.video.preset}
+                options={['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].map((x) => ({ id: x, label: x }))}
+                onChange={(v) => edit((c) => (c.video.preset = v))}
+              />
+              <Pick
+                className="w-full"
+                label="Limit height to"
+                hint="Never enlarges."
+                value={String(p.video.maxHeight)}
+                options={[
+                  { id: '0', label: 'No limit' },
+                  { id: '2160', label: '2160p (4K)' },
+                  { id: '1440', label: '1440p' },
+                  { id: '1080', label: '1080p' },
+                  { id: '720', label: '720p' },
+                  { id: '576', label: '576p' },
+                  { id: '480', label: '480p' },
+                ]}
+                onChange={(v) => edit((c) => (c.video.maxHeight = Number(v)))}
+              />
+              <Num
+                className="w-full"
+                label="Re-encode HEVC above (Mbps)"
+                hint="0 = never."
+                min={0}
+                max={500}
+                value={p.video.hevcReencodeAboveMbps}
+                onChange={(v) => edit((c) => (c.video.hevcReencodeAboveMbps = v))}
+              />
+            </div>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+              <Pick
+                className="w-full"
+                label="Files that are already HEVC"
+                value={p.video.hevcSource}
+                options={[
+                  { id: 'copy', label: 'Copy video, apply other changes' },
+                  { id: 'skip', label: 'Skip them entirely' },
+                ]}
+                onChange={(v) => edit((c) => (c.video.hevcSource = v))}
+              />
+              <div className="flex flex-col gap-2.5">
+                <Toggle label="Crop black bars" description="Samples the picture first. Encoded files only." on={p.video.cropBars} onChange={(v) => edit((c) => (c.video.cropBars = v))} />
+                <Toggle label="Deinterlace" description="Only sources flagged as interlaced." on={p.video.deinterlace} onChange={(v) => edit((c) => (c.video.deinterlace = v))} />
+                <Toggle label="10-bit for SDR too" description="Less banding. HDR is always 10-bit." on={p.video.tenBitSdr} onChange={(v) => edit((c) => (c.video.tenBitSdr = v))} />
               </div>
-              <Toggle
-                label="Make it the default track"
-                description="Clients that follow the default flag will pick it."
-                on={p.stereo.makeDefault}
-                onChange={(v) => edit((c) => (c.stereo.makeDefault = v))}
-              />
-              <Toggle
-                label="Put it first in the track list"
-                description="Some clients ignore the flag and take the first track."
-                on={p.stereo.placeFirst}
-                onChange={(v) => edit((c) => (c.stereo.placeFirst = v))}
-              />
-              <Toggle
-                label="Skip if an English stereo track already exists"
-                on={p.stereo.skipIfEnglishExists}
-                onChange={(v) => edit((c) => (c.stereo.skipIfEnglishExists = v))}
-              />
-            </>
-          )}
-        </Group>
+            </div>
+            <p className="text-xs text-muted">Dolby Vision files are skipped and imported as they are.</p>
+          </Panel>
 
-        <Group title="Safety">
-          <Pick
-            label="Check the output by decoding it"
-            hint="A full decode is the most thorough and uses the GPU decoder, so it is fast."
-            value={p.verify.fullDecode}
-            options={[
-              { id: 'full', label: 'Full decode' },
-              { id: 'sample', label: 'Sample three short windows' },
-              { id: 'off', label: 'Off' },
-            ]}
-            onChange={(v) => edit((c) => (c.verify.fullDecode = v))}
-          />
-        </Group>
+          <Panel id="audio" title="Stereo audio track" summary={p.stereo.enabled ? `AAC ${p.stereo.bitrateK} kbps` : 'off'}>
+            <Toggle label="Add a stereo AAC track" description="So clients on stereo systems never make your media server transcode." on={p.stereo.enabled} onChange={(v) => edit((c) => (c.stereo.enabled = v))} />
+            {p.stereo.enabled && (
+              <>
+                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <TextField value={p.stereo.title} onChange={(v) => edit((c) => (c.stereo.title = v))}>
+                    <Label>Track title</Label>
+                    <Input variant="secondary" />
+                  </TextField>
+                  <Num className="w-full" label="Bitrate (kbps)" min={64} max={640} value={p.stereo.bitrateK} onChange={(v) => edit((c) => (c.stereo.bitrateK = v))} />
+                  <Pick
+                    className="w-full"
+                    label="Downmix"
+                    value={p.stereo.downmix}
+                    options={[
+                      { id: 'dialogue_boost', label: 'Dialogue boost' },
+                      { id: 'plain', label: 'Plain' },
+                    ]}
+                    onChange={(v) => edit((c) => (c.stereo.downmix = v))}
+                  />
+                </div>
+                <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
+                  <Toggle label="Make it the default track" on={p.stereo.makeDefault} onChange={(v) => edit((c) => (c.stereo.makeDefault = v))} />
+                  <Toggle label="Put it first in the list" description="Some clients ignore the flag." on={p.stereo.placeFirst} onChange={(v) => edit((c) => (c.stereo.placeFirst = v))} />
+                  <Toggle label="Skip if English stereo exists" on={p.stereo.skipIfEnglishExists} onChange={(v) => edit((c) => (c.stereo.skipIfEnglishExists = v))} />
+                  <Toggle label="Normalize loudness" description="EBU R128 to -16 LUFS: no more volume jumps." on={p.stereo.normalize} onChange={(v) => edit((c) => (c.stereo.normalize = v))} />
+                </div>
+              </>
+            )}
+          </Panel>
 
-        <Group
-          title="Output folder"
-          description="As this app's container sees it (mount it in Docker). Finished files go here, and HolyArrs must be able to read it too. The working folder is shared by all profiles and is set under Shared settings."
-        >
-          <TextField value={p.paths.outputDir} onChange={(v) => edit((c) => (c.paths.outputDir = v))}>
-            <Label>Output folder</Label>
-            <Input variant="secondary" placeholder="/transcoded/movies" />
-            <Description>Read-write mount. Keep it on the same drive as your library so HolyArrs can hardlink from it.</Description>
-          </TextField>
-          <TextField value={p.paths.reportedOutputDir} onChange={(v) => edit((c) => (c.paths.reportedOutputDir = v))}>
-            <Label>Output folder as HolyArrs sees it (optional)</Label>
-            <Input variant="secondary" placeholder="same as the output folder" />
-            <Description>Leave blank when HolyArrs mounts the output folder at the same path as this app.</Description>
-          </TextField>
-        </Group>
+          <Panel id="tracks" title="Files and tracks" summary={`${list(exts).join(', ') || 'no types'} · keep ${list(langs).join(', ') || 'no languages'}`}>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              <TextField value={exts} onChange={setExts}>
+                <Label>File types to process</Label>
+                <Input variant="secondary" placeholder="mkv, mp4, avi" />
+                <Description>Other files are left alone.</Description>
+              </TextField>
+              <TextField value={langs} onChange={setLangs}>
+                <Label>Languages to keep</Label>
+                <Input variant="secondary" placeholder="eng, und" />
+                <Description>Three-letter codes; “und” = untagged.</Description>
+              </TextField>
+              <Pick
+                className="w-full"
+                label="Subtitles"
+                value={p.subtitles.mode}
+                options={[
+                  { id: 'keep', label: 'Keep matching tracks' },
+                  { id: 'text_only', label: 'Text only (drop PGS / VobSub)' },
+                  { id: 'none', label: 'Remove all' },
+                ]}
+                onChange={(v) => edit((c) => (c.subtitles.mode = v))}
+              />
+            </div>
+            <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
+              <Toggle
+                label="If no track matches, keep all"
+                description="A foreign film is not left silent."
+                on={p.languages.keepAllIfNoMatch}
+                onChange={(v) => edit((c) => (c.languages.keepAllIfNoMatch = v))}
+              />
+              <Toggle label="Drop commentary tracks" description="Only when another audio track remains." on={p.audio.dropCommentary} onChange={(v) => edit((c) => (c.audio.dropCommentary = v))} />
+            </div>
+          </Panel>
+
+          <Panel id="output" title="Output and safety" summary={p.paths.outputDir || 'no folder'}>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+              <TextField value={p.paths.outputDir} onChange={(v) => edit((c) => (c.paths.outputDir = v))}>
+                <Label>Output folder</Label>
+                <Input variant="secondary" placeholder="/transcoded/movies" />
+                <Description>As this container sees it. Keep it on your library's drive so HolyArrs can hardlink.</Description>
+              </TextField>
+              <TextField value={p.paths.reportedOutputDir} onChange={(v) => edit((c) => (c.paths.reportedOutputDir = v))}>
+                <Label>Output folder as HolyArrs sees it</Label>
+                <Input variant="secondary" placeholder="same as the output folder" />
+                <Description>Blank when both mount it at the same path.</Description>
+              </TextField>
+              <Pick
+                className="w-full"
+                label="Check the output by decoding it"
+                value={p.verify.fullDecode}
+                options={[
+                  { id: 'full', label: 'Full decode' },
+                  { id: 'sample', label: 'Sample three short windows' },
+                  { id: 'off', label: 'Off' },
+                ]}
+                onChange={(v) => edit((c) => (c.verify.fullDecode = v))}
+              />
+              <div className="flex flex-col gap-2.5">
+                <Toggle label="Repair timestamps" description="Regenerates broken ones (old AVI / TS)." on={p.tidy.fixTimestamps} onChange={(v) => edit((c) => (c.tidy.fixTimestamps = v))} />
+                <Toggle label="Remove chapters" on={p.tidy.dropChapters} onChange={(v) => edit((c) => (c.tidy.dropChapters = v))} />
+              </div>
+            </div>
+          </Panel>
+        </Accordion>
       </Modal.Body>
       <Modal.Footer>
         <Button variant="ghost" className="mr-auto" isDisabled={busy !== ''} onPress={resetToDefaults}>
@@ -345,5 +372,23 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
         </Button>
       </Modal.Footer>
     </>
+  )
+}
+
+// One collapsible section: the title with a short summary of its current value.
+function Panel({ id, title, summary, children }: { id: string; title: string; summary?: string; children: ReactNode }) {
+  return (
+    <Accordion.Item id={id}>
+      <Accordion.Heading>
+        <Accordion.Trigger>
+          <span className="font-semibold">{title}</span>
+          {summary && <span className="ml-3 truncate text-sm font-normal text-muted">{summary}</span>}
+          <Accordion.Indicator />
+        </Accordion.Trigger>
+      </Accordion.Heading>
+      <Accordion.Panel>
+        <Accordion.Body className="flex flex-col gap-3">{children}</Accordion.Body>
+      </Accordion.Panel>
+    </Accordion.Item>
   )
 }

@@ -148,7 +148,14 @@ export interface Profile {
     dolbyVision: string
     hevcSource: string
     hevcReencodeAboveMbps: number
+    maxHeight: number
+    cropBars: boolean
+    deinterlace: boolean
+    tenBitSdr: boolean
   }
+  audio: { dropCommentary: boolean }
+  subtitles: { mode: string }
+  tidy: { fixTimestamps: boolean; dropChapters: boolean }
   stereo: {
     enabled: boolean
     bitrateK: number
@@ -157,6 +164,7 @@ export interface Profile {
     placeFirst: boolean
     skipIfEnglishExists: boolean
     downmix: string
+    normalize: boolean
   }
   verify: { fullDecode: string }
 }

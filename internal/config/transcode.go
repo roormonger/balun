@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"holytranscode/internal/pathmap"
@@ -42,6 +43,32 @@ type Video struct {
 	DolbyVision           string `json:"dolbyVision"`
 	HEVCSource            string `json:"hevcSource"` // copy | skip
 	HEVCReencodeAboveMbps int    `json:"hevcReencodeAboveMbps"`
+	// MaxHeight shrinks anything taller (0 = leave the size alone). Sources taller than
+	// this are always re-encoded, HEVC ones included.
+	MaxHeight int `json:"maxHeight"`
+	// CropBars removes black bars found by sampling the picture (encoded files only).
+	CropBars bool `json:"cropBars"`
+	// Deinterlace runs yadif on sources flagged as interlaced (encoded files only).
+	Deinterlace bool `json:"deinterlace"`
+	// TenBitSDR encodes SDR as 10-bit too: less banding, slightly smaller files.
+	TenBitSDR bool `json:"tenBitSdr"`
+}
+
+// Audio is the policy for the tracks that are kept as they are.
+type Audio struct {
+	// DropCommentary removes director/cast commentary tracks (when another track remains).
+	DropCommentary bool `json:"dropCommentary"`
+}
+
+// Subtitles says what happens to the subtitle tracks that match the languages.
+type Subtitles struct {
+	Mode string `json:"mode"` // keep | text_only | none
+}
+
+// Tidy is housekeeping on the container.
+type Tidy struct {
+	FixTimestamps bool `json:"fixTimestamps"` // regenerate broken timestamps while reading
+	DropChapters  bool `json:"dropChapters"`
 }
 
 // Stereo is the extra stereo audio track.
@@ -53,6 +80,8 @@ type Stereo struct {
 	PlaceFirst         bool   `json:"placeFirst"`
 	SkipIfEnglishExist bool   `json:"skipIfEnglishExists"`
 	Downmix            string `json:"downmix"` // dialogue_boost | plain
+	// Normalize evens out the loudness of the stereo track (EBU R128, -16 LUFS).
+	Normalize bool `json:"normalize"`
 }
 
 // Verify is how a finished file is checked.
@@ -82,7 +111,10 @@ type Profile struct {
 	Files     Files     `json:"files"`
 	Languages Languages `json:"languages"`
 	Video     Video     `json:"video"`
+	Audio     Audio     `json:"audio"`
 	Stereo    Stereo    `json:"stereo"`
+	Subtitles Subtitles `json:"subtitles"`
+	Tidy      Tidy      `json:"tidy"`
 	Verify    Verify    `json:"verify"`
 }
 
@@ -114,6 +146,7 @@ func DefaultProfile() Profile {
 	p.Languages.Keep = []string{"eng", "und"}
 	p.Languages.KeepAllIfNoMatch = true
 	p.Video = Video{Preset: "p5", QP: 22, Container: "mkv", DolbyVision: "skip", HEVCSource: "copy"}
+	p.Subtitles.Mode = "keep"
 	p.Stereo = Stereo{
 		Enabled: true, BitrateK: 192, Title: "English Stereo (AAC)",
 		MakeDefault: true, PlaceFirst: true, SkipIfEnglishExist: true, Downmix: "dialogue_boost",
@@ -173,6 +206,9 @@ func (p *Profile) Validate() error {
 	p.Files.Extensions = cleanList(p.Files.Extensions, ".")
 	p.Languages.Keep = cleanList(p.Languages.Keep, "")
 	p.Stereo.Title = strings.TrimSpace(p.Stereo.Title)
+	if p.Subtitles.Mode == "" { // profiles saved before this setting existed
+		p.Subtitles.Mode = "keep"
+	}
 
 	switch {
 	case p.Name == "":
@@ -205,6 +241,10 @@ func (p *Profile) Validate() error {
 		return errors.New("HEVC sources must be 'copy' or 'skip'")
 	case p.Video.HEVCReencodeAboveMbps < 0 || p.Video.HEVCReencodeAboveMbps > 500:
 		return errors.New("the HEVC re-encode threshold must be between 0 (never) and 500 Mbps")
+	case !oneOf(strconv.Itoa(p.Video.MaxHeight), "0", "480", "576", "720", "1080", "1440", "2160"):
+		return errors.New("the maximum height must be one of 480, 576, 720, 1080, 1440, 2160, or 0 for no limit")
+	case !oneOf(p.Subtitles.Mode, "keep", "text_only", "none"):
+		return errors.New("subtitles must be 'keep', 'text_only' or 'none'")
 	case p.Stereo.BitrateK < 64 || p.Stereo.BitrateK > 640:
 		return errors.New("stereo bitrate must be between 64 and 640 kbps")
 	case p.Stereo.Enabled && p.Stereo.Title == "":
