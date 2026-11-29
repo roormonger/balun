@@ -16,6 +16,12 @@ const (
 	JobCancelled = "cancelled"
 )
 
+// Where a job came from.
+const (
+	OriginManual = "manual"
+	OriginAuto   = "auto"
+)
+
 // ManualJob is one file queued by hand from the Dashboard.
 type ManualJob struct {
 	ID          int64  `json:"id"`
@@ -33,20 +39,30 @@ type ManualJob struct {
 	SrcSize     int64  `json:"srcSize"`
 	OutSize     int64  `json:"outSize"`
 	// Tracks the result no longer has.
-	AudioRemoved int   `json:"audioRemoved"`
-	SubsRemoved  int   `json:"subsRemoved"`
-	Created      int64 `json:"created"` // unix milliseconds
-	Started      int64 `json:"started"`
-	Finished     int64 `json:"finished"`
+	AudioRemoved int `json:"audioRemoved"`
+	SubsRemoved  int `json:"subsRemoved"`
+	// Origin is "manual" (picked by hand) or "auto" (a finished download the app noticed). An
+	// automatic job also says which download client and download it came from.
+	Origin     string `json:"origin"`
+	ClientKind string `json:"clientKind"` // qbit | sab
+	ClientID   string `json:"clientId"`
+	ItemID     string `json:"itemId"` // torrent hash or SABnzbd job id
+	ItemName   string `json:"itemName"`
+	Category   string `json:"category"`
+	Created    int64  `json:"created"` // unix milliseconds
+	Started    int64  `json:"started"`
+	Finished   int64  `json:"finished"`
 }
 
 const manualCols = `id, batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status, note, plan,
-	out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed`
+	out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed,
+	origin, client_kind, client_id, item_id, item_name, category`
 
 func scanManual(sc interface{ Scan(...any) error }) (ManualJob, error) {
 	var j ManualJob
 	err := sc.Scan(&j.ID, &j.Batch, &j.SrcPath, &j.RelDir, &j.ProfileName, &j.ProfileJSON, &j.Mode, &j.OutDir, &j.Status,
-		&j.Note, &j.Plan, &j.OutPath, &j.SrcSize, &j.OutSize, &j.Created, &j.Started, &j.Finished, &j.AudioRemoved, &j.SubsRemoved)
+		&j.Note, &j.Plan, &j.OutPath, &j.SrcSize, &j.OutSize, &j.Created, &j.Started, &j.Finished, &j.AudioRemoved, &j.SubsRemoved,
+		&j.Origin, &j.ClientKind, &j.ClientID, &j.ItemID, &j.ItemName, &j.Category)
 	return j, err
 }
 
@@ -58,10 +74,15 @@ func (s *Store) AddManualJob(j *ManualJob) error {
 	if j.Status == "" {
 		j.Status = JobQueued
 	}
+	if j.Origin == "" {
+		j.Origin = OriginManual
+	}
 	res, err := s.db.Exec(`INSERT INTO manual_jobs(batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status,
-		note, plan, out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		note, plan, out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed,
+		origin, client_kind, client_id, item_id, item_name, category) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.Batch, j.SrcPath, j.RelDir, j.ProfileName, j.ProfileJSON, j.Mode, j.OutDir, j.Status,
-		j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Created, j.Started, j.Finished, j.AudioRemoved, j.SubsRemoved)
+		j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Created, j.Started, j.Finished, j.AudioRemoved, j.SubsRemoved,
+		j.Origin, j.ClientKind, j.ClientID, j.ItemID, j.ItemName, j.Category)
 	if err != nil {
 		return err
 	}

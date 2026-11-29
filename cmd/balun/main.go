@@ -19,6 +19,7 @@ import (
 	sabfront "balun/internal/front/sab"
 	"balun/internal/secrets"
 	"balun/internal/store"
+	"balun/internal/watch"
 	"balun/internal/web"
 )
 
@@ -81,6 +82,8 @@ func main() {
 		log.Fatalf("job queue: %v", err)
 	}
 	defer gui.Close()
+	// Finished downloads in a profile's category are queued for processing (when switched on).
+	watch.New(cfg, st, gui.Manager(), prov, sabProv).Start(runCtx)
 
 	qbitDoor := front.New(cfg, prov, st)
 	sabDoor := sabfront.New(cfg, sabProv, st)

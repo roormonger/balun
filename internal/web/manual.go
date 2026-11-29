@@ -13,6 +13,9 @@ import (
 // Start begins running queued manual jobs until ctx is cancelled.
 func (s *Server) Start(ctx context.Context) error { return s.manual.Start(ctx) }
 
+// Manager is the job queue, for the watcher that queues finished downloads.
+func (s *Server) Manager() *manual.Manager { return s.manual }
+
 // Close stops running manual jobs (they start over next time) and waits for them.
 func (s *Server) Close() { s.manual.Stop() }
 

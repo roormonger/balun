@@ -199,6 +199,9 @@ type Engine struct {
 		DownloadShare float64 `json:"downloadShare"`
 	} `json:"progress"`
 	Queue Queue `json:"queue"`
+	// AutoProcess makes the app transcode a download as soon as it finishes in a profile's
+	// category. Off by default.
+	AutoProcess bool `json:"autoProcess"`
 }
 
 // DefaultProfile returns the defaults decided in the design discussion. Name and

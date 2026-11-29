@@ -95,7 +95,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	go m.purgeLoop(ctx)
 	for _, j := range jobs {
 		if j.Status == store.JobRunning || j.Status == store.JobQueued {
-			m.submit(j.ID)
+			m.submit(j.ID, j.Origin)
 		}
 	}
 	return nil
@@ -166,8 +166,13 @@ func (m *Manager) Log(id int64) ([]store.JobEvent, error) {
 	return m.st.ListJobEvents(taskID(id))
 }
 
-func (m *Manager) submit(id int64) {
-	m.pool.Submit(sched.Task{ID: taskID(id), Priority: sched.PriorityManual, Run: func(ctx context.Context) { m.run(ctx, id) }})
+// submit puts a job in the queue. Jobs the app started itself go before the ones picked by hand.
+func (m *Manager) submit(id int64, origin string) {
+	prio := sched.PriorityManual
+	if origin == store.OriginAuto {
+		prio = sched.PriorityAuto
+	}
+	m.pool.Submit(sched.Task{ID: taskID(id), Priority: prio, Run: func(ctx context.Context) { m.run(ctx, id) }})
 }
 
 // ---- finding files -----------------------------------------------------
@@ -378,7 +383,75 @@ func (m *Manager) Enqueue(req EnqueueRequest) (EnqueueResult, error) {
 			where = "the original will be replaced by " + destination(j, p.Video)
 		}
 		m.logf(j.ID, store.LevelInfo, "queue", "queued from %s with the %q profile; %s", f.Path, p.Name, where)
-		m.submit(j.ID)
+		m.submit(j.ID, j.Origin)
+		res.Queued++
+	}
+	return res, nil
+}
+
+// AutoRequest is a finished download to process.
+type AutoRequest struct {
+	Profile    config.Profile
+	Path       string // where the download's files are, as this app sees them
+	ClientKind string // qbit | sab
+	ClientID   string
+	ItemID     string // torrent hash or SABnzbd job id
+	ItemName   string
+	Category   string
+}
+
+// EnqueueAuto queues one job per video file of a finished download, with the profile's output
+// folder as the destination. The results of a download go in a folder of their own: the
+// download's folder name, or for a single file its name without the extension.
+func (m *Manager) EnqueueAuto(req AutoRequest) (EnqueueResult, error) {
+	var res EnqueueResult
+	p := req.Profile
+	outDir := strings.TrimSpace(p.Paths.OutputDir)
+	if !pathmap.IsAbs(outDir) {
+		return res, fmt.Errorf("the output folder of the %q profile must be an absolute path (starting with /)", p.Name)
+	}
+	if d := fsutil.Prepare(outDir); !d.Writable {
+		return res, fmt.Errorf("the output folder of the %q profile cannot be used: %s", p.Name, d.Error)
+	}
+	scan, err := collect([]string{req.Path}, p)
+	if err != nil {
+		return res, err
+	}
+	res.Skipped = scan.Skipped
+	if len(scan.Files) == 0 {
+		return res, nil
+	}
+	active := map[string]bool{}
+	existing, err := m.st.ListManualJobs()
+	if err != nil {
+		return res, err
+	}
+	for _, j := range existing {
+		if j.Status == store.JobQueued || j.Status == store.JobRunning {
+			active[j.SrcPath] = true
+		}
+	}
+	snap, _ := json.Marshal(p)
+	batch := strconv.FormatInt(time.Now().UnixNano(), 36)
+	for _, f := range scan.Files {
+		if active[f.Path] {
+			res.Skipped = append(res.Skipped, Skipped{Path: f.Path, Reason: "already queued"})
+			continue
+		}
+		rel := f.RelDir
+		if rel == "" {
+			base := filepath.Base(f.Path)
+			rel = strings.TrimSuffix(base, filepath.Ext(base))
+		}
+		j := store.ManualJob{Batch: batch, SrcPath: f.Path, RelDir: rel, ProfileName: p.Name, ProfileJSON: string(snap),
+			Mode: ModeOutput, OutDir: outDir, SrcSize: f.Size,
+			Origin: store.OriginAuto, ClientKind: req.ClientKind, ClientID: req.ClientID, ItemID: req.ItemID, ItemName: req.ItemName, Category: req.Category}
+		if err := m.st.AddManualJob(&j); err != nil {
+			return res, err
+		}
+		m.logf(j.ID, store.LevelInfo, "queue", "queued automatically: %q finished downloading (category %q); the %q profile applies and the result goes to %s",
+			req.ItemName, req.Category, p.Name, destination(j, p.Video))
+		m.submit(j.ID, j.Origin)
 		res.Queued++
 	}
 	return res, nil
@@ -655,7 +728,7 @@ func (m *Manager) Retry(id int64) error {
 		return err
 	}
 	m.logf(id, store.LevelInfo, "queue", "queued again (retry)")
-	m.submit(id)
+	m.submit(id, j.Origin)
 	return nil
 }
 

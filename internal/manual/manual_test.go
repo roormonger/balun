@@ -387,3 +387,50 @@ func TestQueueSurvivesARestart(t *testing.T) {
 		t.Fatalf("after the restart: %+v", got[0])
 	}
 }
+
+// A finished download is queued with its profile's output folder, and its files end up in a
+// folder named after the download.
+func TestEnqueueAutoForAFinishedDownload(t *testing.T) {
+	e := setup(t, true)
+	pack := filepath.Join(e.root, "dl", "Show.S01.1080p.WEB.x264-GRP")
+	testutil.MakeSampleVideo(t, e.tools.FFmpeg, filepath.Join(pack, "Extras"), "Show.S01E01.1080p.WEB.x264-GRP.mkv")
+	single := testutil.MakeSampleVideo(t, e.tools.FFmpeg, filepath.Join(e.root, "dl"), "Movie.2024.1080p.WEB.x264-GRP.mkv")
+
+	res, err := e.m.EnqueueAuto(manual.AutoRequest{Profile: e.prof, Path: pack, ClientKind: "qbit", ClientID: "q", ItemID: "hash1", ItemName: "Show.S01", Category: "movies"})
+	if err != nil || res.Queued != 1 {
+		t.Fatalf("pack: %+v %v", res, err)
+	}
+	if res, err = e.m.EnqueueAuto(manual.AutoRequest{Profile: e.prof, Path: single, ClientKind: "sab", ClientID: "s", ItemID: "nzo1", ItemName: "Movie", Category: "movies"}); err != nil || res.Queued != 1 {
+		t.Fatalf("single file: %+v %v", res, err)
+	}
+	// a download with no video in it queues nothing, and is not an error
+	empty := filepath.Join(e.root, "dl", "Album")
+	os.MkdirAll(empty, 0o755)
+	os.WriteFile(filepath.Join(empty, "a.flac"), []byte("x"), 0o644)
+	if res, err = e.m.EnqueueAuto(manual.AutoRequest{Profile: e.prof, Path: empty, ItemID: "x"}); err != nil || res.Queued != 0 {
+		t.Fatalf("no video: %+v %v", res, err)
+	}
+	if _, err = e.m.EnqueueAuto(manual.AutoRequest{Profile: e.prof, Path: filepath.Join(e.root, "gone"), ItemID: "y"}); err == nil {
+		t.Fatal("a missing folder must be an error, so it is tried again")
+	}
+
+	jobs := e.waitIdle(t)
+	if len(jobs) != 2 {
+		t.Fatalf("jobs: %d", len(jobs))
+	}
+	out := e.prof.Paths.OutputDir
+	wantFiles := []string{
+		filepath.Join(out, "Show.S01.1080p.WEB.x264-GRP", "Extras", "Show.S01E01.1080p.WEB.H.265-GRP.mkv"),
+		filepath.Join(out, "Movie.2024.1080p.WEB.x264-GRP", "Movie.2024.1080p.WEB.H.265-GRP.mkv"),
+	}
+	for _, j := range jobs {
+		if j.Status != store.JobDone || j.Origin != store.OriginAuto || j.ItemID == "" || j.OutDir != out || j.Category != "movies" {
+			t.Fatalf("job: %+v", j.ManualJob)
+		}
+	}
+	for _, f := range wantFiles {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("missing result %s", f)
+		}
+	}
+}

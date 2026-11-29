@@ -41,6 +41,11 @@ function removedText(j: ManualJob): string {
   return parts.length ? parts.join(' · ') : 'none'
 }
 
+// Where a job came from, in a few words.
+function origin(j: ManualJob): string {
+  return j.origin === 'auto' ? `Automatic · from ${j.itemName || 'a download'}` : 'Manual'
+}
+
 // A titled box for one of the lists.
 function Panel({ title, note, action, children }: { title: string; note?: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
@@ -106,7 +111,7 @@ export function JobBoard({ profiles, between }: { profiles: Profile[]; between?:
                   <div className="min-w-0">
                     <div className="font-medium break-all">{baseName(j.srcPath)}</div>
                     <div className="text-xs break-all text-muted">
-                      {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
+                      {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
                     </div>
                   </div>
                   <div className="flex shrink-0 gap-1">
@@ -148,7 +153,7 @@ export function JobBoard({ profiles, between }: { profiles: Profile[]; between?:
                   <div className="min-w-0">
                     <div className="font-medium break-all">{baseName(j.srcPath)}</div>
                     <div className="text-xs break-all text-muted">
-                      {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
+                      {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
                     </div>
                   </div>
                 </div>
@@ -195,7 +200,10 @@ export function JobBoard({ profiles, between }: { profiles: Profile[]; between?:
                       {j.status === 'done' && j.mode === 'output' && <div className="text-xs break-all text-muted">{j.outPath}</div>}
                       {j.status === 'done' && j.mode === 'replace' && <div className="text-xs text-muted">replaced the original</div>}
                     </Table.Cell>
-                    <Table.Cell>{j.profileName}</Table.Cell>
+                    <Table.Cell>
+                      <div>{j.profileName}</div>
+                      <div className="text-xs text-muted">{origin(j)}</div>
+                    </Table.Cell>
                     <Table.Cell>
                       <Chip size="sm" color={statusColor[j.status]}>
                         {j.status}

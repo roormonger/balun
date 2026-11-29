@@ -77,6 +77,29 @@ var migrations = []string{
 	);
 	ALTER TABLE manual_jobs ADD COLUMN audio_removed INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE manual_jobs ADD COLUMN subs_removed INTEGER NOT NULL DEFAULT 0;`,
+	// Jobs started by the app itself, for a finished download. "handled" remembers every download
+	// already looked at, so clearing finished jobs does not make one run again; "watched" marks
+	// the categories that were looked at once, whose downloads that were finished by then are left alone.
+	`ALTER TABLE manual_jobs ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual';
+	ALTER TABLE manual_jobs ADD COLUMN client_kind TEXT NOT NULL DEFAULT '';
+	ALTER TABLE manual_jobs ADD COLUMN client_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE manual_jobs ADD COLUMN item_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE manual_jobs ADD COLUMN item_name TEXT NOT NULL DEFAULT '';
+	ALTER TABLE manual_jobs ADD COLUMN category TEXT NOT NULL DEFAULT '';
+	CREATE TABLE handled (
+		client_kind TEXT NOT NULL,
+		client_id   TEXT NOT NULL,
+		item_id     TEXT NOT NULL,
+		ts          INTEGER NOT NULL,
+		PRIMARY KEY (client_kind, client_id, item_id)
+	);
+	CREATE TABLE watched (
+		client_kind TEXT NOT NULL,
+		client_id   TEXT NOT NULL,
+		category    TEXT NOT NULL,
+		ts          INTEGER NOT NULL,
+		PRIMARY KEY (client_kind, client_id, category)
+	);`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

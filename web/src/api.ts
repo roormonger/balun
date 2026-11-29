@@ -192,6 +192,7 @@ export interface Engine {
   workDir: string
   progress: { downloadShare: number }
   queue: { concurrency: number; failurePolicy: string }
+  autoProcess: boolean
 }
 
 export interface ProfilesView {
@@ -302,6 +303,13 @@ export interface ManualJob {
   steps: string[]
   audioRemoved: number
   subsRemoved: number
+  // "manual" (picked by hand) or "auto" (a finished download the app noticed).
+  origin: 'manual' | 'auto'
+  clientKind: string
+  clientId: string
+  itemId: string
+  itemName: string
+  category: string
 }
 
 // The dashboard totals.
