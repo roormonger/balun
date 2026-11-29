@@ -46,7 +46,7 @@ func Prepare(path string) DirInfo {
 	if !d.IsDir {
 		return d
 	}
-	probe := filepath.Join(path, fmt.Sprintf(".holytranscode-probe-%d", os.Getpid()))
+	probe := filepath.Join(path, fmt.Sprintf(".balun-probe-%d", os.Getpid()))
 	f, err := os.Create(probe)
 	if err != nil {
 		d.Error = "cannot write here: " + friendly(err) + " (is the folder mounted read-only, or owned by another user?" + whoAmI() + " In Docker, set PUID and PGID to a user that may write here.)"

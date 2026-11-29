@@ -1,4 +1,4 @@
-# Holy Transcode: app idea and research summary
+# Balun: app idea and research summary
 
 Working title. Written 2026-11-28 from a research session; read this first in a new session.
 Status: idea and design only. No code exists yet. Anything marked UNVERIFIED was reasoned from general knowledge, not checked against source or docs.
@@ -20,7 +20,7 @@ A standalone Go app that transcodes downloaded media BEFORE the media manager im
 ## 3. Architecture
 
 ```
-Media manager ──► emulated qBittorrent / SABnzbd API ──► [Holy Transcode] ──► backend adapters ──► real qBittorrent / SABnzbd
+Media manager ──► emulated qBittorrent / SABnzbd API ──► [Balun] ──► backend adapters ──► real qBittorrent / SABnzbd
  (sees only this         front doors                      job queue +            add / list / get /
   as its downloader)                                      pipeline               remove / pause / resume
 ```

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"holytranscode/internal/fsutil"
+	"balun/internal/fsutil"
 )
 
 func TestPrepareCreatesAndProvesWritable(t *testing.T) {

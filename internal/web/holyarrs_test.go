@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/testutil"
+	"balun/internal/testutil"
 )
 
 func TestHolyArrsConnection(t *testing.T) {

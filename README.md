@@ -1,6 +1,6 @@
-# Holy Transcode
+# Balun
 
-See `holy-transcode-idea.md` (decisions) and `SPEC.md` (design). This is **phase 1**: GUI, client setup, and a passthrough emulated qBittorrent. No transcoding yet.
+See `balun-idea.md` (decisions) and `SPEC.md` (design). This is **phase 1**: GUI, client setup, and a passthrough emulated qBittorrent. No transcoding yet.
 
 Backend: Go (JSON API under `/api`, emulated qBittorrent on its own port). Frontend: React + HeroUI v3 + Tailwind v4 in `web/`, built into `internal/web/dist` and embedded in the Go binary.
 
@@ -8,7 +8,7 @@ Backend: Go (JSON API under `/api`, emulated qBittorrent on its own port). Front
 
 ```powershell
 cd web; npm install; npm run build; cd ..
-go run ./cmd/holytranscode
+go run ./cmd/balun
 ```
 
 - GUI: http://localhost:8080 (set the real qBittorrent, pick the category, set the credentials HolyArrs will use)
@@ -60,10 +60,10 @@ Tests use a fake qBittorrent. There are no frontend tests yet. Nothing has been 
 ## Docker
 
 ```powershell
-docker build -t holytranscode .
+docker build -t balun .
 ```
 
-Mounts (all folders are set in the GUI; see `holy-transcode-idea.md` section 15):
+Mounts (all folders are set in the GUI; see `balun-idea.md` section 15):
 
 | Mount | Mode | Purpose |
 |---|---|---|
@@ -74,18 +74,18 @@ Mounts (all folders are set in the GUI; see `holy-transcode-idea.md` section 15)
 
 ```powershell
 docker run -p 8080:8080 -p 8081:8081 `
-  -v holytranscode-data:/data `
+  -v balun-data:/data `
   -v /path/to/downloads:/downloads:ro `
   -v /path/to/transcoded:/transcoded `
   -v /path/to/scratch:/work `
-  holytranscode
+  balun
 ```
 
 The image builds the React app in a Node stage first, then the Go binary.
 
 ## Deploying from GitHub
 
-Every push to `main` runs the tests and publishes `ghcr.io/roormonger/holy-transcode:latest`
+Every push to `main` runs the tests and publishes `ghcr.io/roormonger/balun:latest`
 (plus a short-sha tag, and a version tag for `v*` tags) via `.github/workflows/docker.yml`.
 `docker-compose.yml` is a ready stack for Dockhand: edit the host paths, deploy, and
 redeploy (pull) after a new build to update.
@@ -153,4 +153,4 @@ At start the app hands its data folder (`/data`) to that user, then runs as that
 
 **Reveal keys.** Saved passwords and keys are never sent to the browser, so those fields show "saved; leave blank to keep it". The Reveal keys button at the top of Settings asks for the GUI password again and then fills in every stored password and API key (and shows the encryption key, when it lives in the key file) until you leave the page. It needs a GUI password to be set, wrong tries count toward the sign-in lockout, and each reveal is noted in the container log (never the values).
 
-**Install in HolyArrs.** Each HolyArrs downloader section in Settings has an Install in HolyArrs button. It needs the HolyArrs API connection saved with a key that has the **write** scope (made by an owner or admin account). Pick the address HolyArrs uses to reach this app (from HolyArrs's side, so the container name in Docker, port 8081) and a category from your profiles, press Review to see what will be sent (never the key), then Add. If a downloader named "Holy Transcode (qBittorrent)" or "(SABnzbd)", or one of that kind at the same address, already exists, it is updated instead of duplicated. It sets the credentials you made for HolyArrs, priority 1, "HolyArrs can change this downloader", "show only this app's items", and Remove after seeding (qBittorrent) or clearing finished jobs (SABnzbd), then asks HolyArrs to test the connection. HolyArrs refuses changes to the address or category while that downloader has active downloads.
+**Install in HolyArrs.** Each HolyArrs downloader section in Settings has an Install in HolyArrs button. It needs the HolyArrs API connection saved with a key that has the **write** scope (made by an owner or admin account). Pick the address HolyArrs uses to reach this app (from HolyArrs's side, so the container name in Docker, port 8081) and a category from your profiles, press Review to see what will be sent (never the key), then Add. If a downloader named "Balun (qBittorrent)" or "(SABnzbd)", or one of that kind at the same address, already exists, it is updated instead of duplicated. It sets the credentials you made for HolyArrs, priority 1, "HolyArrs can change this downloader", "show only this app's items", and Remove after seeding (qBittorrent) or clearing finished jobs (SABnzbd), then asks HolyArrs to test the connection. HolyArrs refuses changes to the address or category while that downloader has active downloads.

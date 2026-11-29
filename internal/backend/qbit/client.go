@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"holytranscode/internal/config"
+	"balun/internal/config"
 )
 
 // ErrNotConfigured means no real qBittorrent URL has been saved yet.

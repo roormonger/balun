@@ -1,6 +1,6 @@
-# Holy Transcode: spec v0.1
+# Balun: spec v0.1
 
-Companion to `holy-transcode-idea.md` (read its section 12 and 13 first; they hold the decisions this spec implements). Written 2026-11-28.
+Companion to `balun-idea.md` (read its section 12 and 13 first; they hold the decisions this spec implements). Written 2026-11-28.
 
 Marked **UNVERIFIED** = reasoned from general knowledge of the qBittorrent WebAPI, SABnzbd API and ffmpeg, not checked against source, docs or a running instance. Phase 1 must verify these against the real clients and HolyArrs.
 
@@ -25,7 +25,7 @@ Non-goals (for now)
 One Go binary, one container, one SQLite file.
 
 ```
-cmd/holytranscode/main.go
+cmd/balun/main.go
 internal/
   config/      load, validate, persist settings (SQLite-backed, editable in GUI)
   store/       SQLite access, migrations
@@ -47,7 +47,7 @@ Listeners (all configurable):
 
 ## 3. Configuration
 
-> **Update (security).** Settings are stored in SQLite as before, but every credential field is encrypted (AES-256-GCM, key from `SECRET_KEY` or a key file in the data folder), the GUI can be protected by a password (stored as a PBKDF2 hash or taken from `GUI_PASSWORD`), and the real qBittorrent can be reached with an API key as well as a login. See holy-transcode-idea.md section 25 and the README's Security section.
+> **Update (security).** Settings are stored in SQLite as before, but every credential field is encrypted (AES-256-GCM, key from `SECRET_KEY` or a key file in the data folder), the GUI can be protected by a password (stored as a PBKDF2 hash or taken from `GUI_PASSWORD`), and the real qBittorrent can be reached with an API key as well as a login. See balun-idea.md section 25 and the README's Security section.
 
 > **Update (profiles).** The single global policy was replaced by *profiles*. A profile is a name, one download category and a full set of transcode settings (files, languages, video, stereo track, verify, output folder, reported output folder). A download is processed with the profile whose category it has; categories without a profile are left alone, and no two profiles share a category. The working folder, queue limits, failure policy and progress split are shared by all profiles (one GPU, one scratch folder). The GUI's Profiles page lists, adds, edits (in a dialog) and deletes profiles and holds the shared settings; the category is chosen from the real client's list inside the profile. Settings saved before profiles existed are migrated to a profile called "Default". Where this section shows `categories`, read it as "the categories of the profiles".
 
@@ -446,7 +446,7 @@ All must pass, else the file is `failed` (and fail-open per section 5):
 
 > **Update (SABnzbd front door).** A second front door emulates SABnzbd on its own port (default 8082, `SAB_LISTEN`), next to the qBittorrent one. HolyArrs sends usenet Releases to usenet downloaders only, so this door serves real SABnzbd grabs, while torrent grabs keep using the qBittorrent door. Both doors are passthroughs for now: HolyArrs authenticates with a key set in the GUI (the emulated key), the door forwards to the real SABnzbd with the real key swapped in (query, form body and multipart field), `mode=version` is open and `mode=auth` is answered locally, everything is logged with keys and NZB links hidden, and the logged path includes the mode. A profile can have a torrent category, a usenet category, or both; each is picked from the real client's own list. Planned for the pipeline phase: a finished usenet download is shown in the history list as "Extracting" while the transcode runs (unpacking at 100% does not count as a stall in HolyArrs), then as Completed with the output folder as its `storage`; HolyArrs then moves the file and clears the job, and we delete only our own output (never the real SABnzbd job unless it is ours to delete).
 
-Base path `/api/v2`. Cookie session (`SID`) after `auth/login`. All endpoints return qBittorrent's usual shapes. **UNVERIFIED**: this table is from general qBittorrent WebAPI knowledge and the endpoint list recorded in `holy-transcode-idea.md` section 8; phase 1 includes a request log so unknown endpoints are discovered and added.
+Base path `/api/v2`. Cookie session (`SID`) after `auth/login`. All endpoints return qBittorrent's usual shapes. **UNVERIFIED**: this table is from general qBittorrent WebAPI knowledge and the endpoint list recorded in `balun-idea.md` section 8; phase 1 includes a request log so unknown endpoints are discovered and added.
 
 Default behaviour for any endpoint not in the table: forward to the real client untouched (passthrough) and log it.
 
@@ -541,8 +541,8 @@ API for the GUI (internal, JSON): `GET /api/jobs`, `GET /api/jobs/{hash}`, `POST
 
 ```yaml
 services:
-  holytranscode:
-    image: holytranscode:latest
+  balun:
+    image: balun:latest
     ports: ["8080:8080", "8081:8081"]
     environment:
       NVIDIA_VISIBLE_DEVICES: all
@@ -552,7 +552,7 @@ services:
         reservations:
           devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
     volumes:
-      - /srv/data/holytranscode:/data
+      - /srv/data/balun:/data
       - /srv/downloads:/downloads        # same path as the real client and HolyArrs
       - /srv/transcoded:/transcoded      # same path in HolyArrs's container too
       - /srv/media:/media                # only if HolyArrs and this share it (not required)
@@ -560,7 +560,7 @@ services:
 
 Image: multi-stage. Stage 1 builds the static Go binary. Stage 2 is a slim Debian or Ubuntu base with `jellyfin-ffmpeg` (or a BtbN build) installed; the NVIDIA runtime injects the driver libraries.
 
-HolyArrs setup (once): add a qBittorrent downloader pointing at `http://holytranscode:8081` with the emulated credentials; remove the direct qBittorrent downloader from HolyArrs. Ensure `/downloads` and `/transcoded` are mounted at identical paths in the HolyArrs container.
+HolyArrs setup (once): add a qBittorrent downloader pointing at `http://balun:8081` with the emulated credentials; remove the direct qBittorrent downloader from HolyArrs. Ensure `/downloads` and `/transcoded` are mounted at identical paths in the HolyArrs container.
 
 ---
 

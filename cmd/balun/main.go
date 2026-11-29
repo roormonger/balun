@@ -1,4 +1,4 @@
-// Command holytranscode runs the GUI and the emulated qBittorrent and SABnzbd front doors.
+// Command balun runs the GUI and the emulated qBittorrent and SABnzbd front doors.
 package main
 
 import (
@@ -12,14 +12,14 @@ import (
 	"syscall"
 	"time"
 
-	backend "holytranscode/internal/backend/qbit"
-	sabbackend "holytranscode/internal/backend/sab"
-	"holytranscode/internal/config"
-	front "holytranscode/internal/front/qbit"
-	sabfront "holytranscode/internal/front/sab"
-	"holytranscode/internal/secrets"
-	"holytranscode/internal/store"
-	"holytranscode/internal/web"
+	backend "balun/internal/backend/qbit"
+	sabbackend "balun/internal/backend/sab"
+	"balun/internal/config"
+	front "balun/internal/front/qbit"
+	sabfront "balun/internal/front/sab"
+	"balun/internal/secrets"
+	"balun/internal/store"
+	"balun/internal/web"
 )
 
 func env(key, def string) string {
@@ -45,7 +45,7 @@ func main() {
 	if err := dropPrivileges(dataDir); err != nil {
 		log.Fatalf("PUID/PGID: %v", err)
 	}
-	st, err := store.Open(filepath.Join(dataDir, "holytranscode.db"))
+	st, err := store.Open(filepath.Join(dataDir, "balun.db"))
 	if err != nil {
 		log.Fatalf("database: %v", err)
 	}

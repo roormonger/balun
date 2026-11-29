@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
-	"holytranscode/internal/fsutil"
-	"holytranscode/internal/store"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
+	"balun/internal/fsutil"
+	"balun/internal/store"
 )
 
 // Request is one file to process.

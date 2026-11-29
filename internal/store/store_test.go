@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"holytranscode/internal/store"
+	"balun/internal/store"
 )
 
 func open(t *testing.T) *store.Store {

@@ -12,13 +12,13 @@ import (
 	"strings"
 	"testing"
 
-	backend "holytranscode/internal/backend/qbit"
-	sabbackend "holytranscode/internal/backend/sab"
-	"holytranscode/internal/config"
-	"holytranscode/internal/secrets"
-	"holytranscode/internal/store"
-	"holytranscode/internal/testutil"
-	"holytranscode/internal/web"
+	backend "balun/internal/backend/qbit"
+	sabbackend "balun/internal/backend/sab"
+	"balun/internal/config"
+	"balun/internal/secrets"
+	"balun/internal/store"
+	"balun/internal/testutil"
+	"balun/internal/web"
 )
 
 // testStores gives tests the database behind a test server, to seed it directly.

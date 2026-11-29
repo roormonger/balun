@@ -7,8 +7,8 @@ import (
 	"os"
 	"strconv"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
 )
 
 // verify checks a finished output file before it is published (SPEC section 10).

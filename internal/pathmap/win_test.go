@@ -3,7 +3,7 @@ package pathmap_test
 import (
 	"testing"
 
-	"holytranscode/internal/pathmap"
+	"balun/internal/pathmap"
 )
 
 func TestIsAbsWindows(t *testing.T) {

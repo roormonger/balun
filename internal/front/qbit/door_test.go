@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	backend "holytranscode/internal/backend/qbit"
-	"holytranscode/internal/config"
-	front "holytranscode/internal/front/qbit"
-	"holytranscode/internal/store"
-	"holytranscode/internal/testutil"
+	backend "balun/internal/backend/qbit"
+	"balun/internal/config"
+	front "balun/internal/front/qbit"
+	"balun/internal/store"
+	"balun/internal/testutil"
 )
 
 type env struct {

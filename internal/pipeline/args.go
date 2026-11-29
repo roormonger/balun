@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"holytranscode/internal/config"
+	"balun/internal/config"
 )
 
 // Encoder names.

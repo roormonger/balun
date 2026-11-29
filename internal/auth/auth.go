@@ -26,7 +26,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"holytranscode/internal/store"
+	"balun/internal/store"
 )
 
 // Iterations is the PBKDF2 work factor for new hashes (tests lower it to run fast).

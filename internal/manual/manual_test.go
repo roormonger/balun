@@ -11,11 +11,11 @@ import (
 
 	"context"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
-	"holytranscode/internal/manual"
-	"holytranscode/internal/store"
-	"holytranscode/internal/testutil"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
+	"balun/internal/manual"
+	"balun/internal/store"
+	"balun/internal/testutil"
 )
 
 type env struct {
@@ -96,7 +96,7 @@ func TestScanFindsVideosRecursivelyAndSkipsSamples(t *testing.T) {
 	e := setup(t, false)
 	tree := filepath.Join(e.root, "pick")
 	os.MkdirAll(filepath.Join(tree, "a", "b"), 0o755)
-	for _, f := range []string{"one.mkv", "a/two.MP4", "a/b/three.avi", "a/notes.txt", "a/b/cover.jpg", "a/sample-clip.mkv", ".holytranscode-x.partial.mkv"} {
+	for _, f := range []string{"one.mkv", "a/two.MP4", "a/b/three.avi", "a/notes.txt", "a/b/cover.jpg", "a/sample-clip.mkv", ".balun-x.partial.mkv"} {
 		os.WriteFile(filepath.Join(tree, filepath.FromSlash(f)), []byte("x"), 0o644)
 	}
 	res, err := e.m.Scan([]string{tree}, e.prof.ID)

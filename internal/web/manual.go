@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"holytranscode/internal/manual"
-	"holytranscode/internal/store"
+	"balun/internal/manual"
+	"balun/internal/store"
 )
 
 // Start begins running queued manual jobs until ctx is cancelled.

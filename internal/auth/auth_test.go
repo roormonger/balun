@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"holytranscode/internal/auth"
-	"holytranscode/internal/store"
+	"balun/internal/auth"
+	"balun/internal/store"
 )
 
 func init() { auth.Iterations = 1000 } // fast hashing for tests

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/holyarrs"
-	"holytranscode/internal/testutil"
+	"balun/internal/holyarrs"
+	"balun/internal/testutil"
 )
 
 func TestNormalizeAndHost(t *testing.T) {

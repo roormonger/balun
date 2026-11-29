@@ -3,8 +3,8 @@ package web
 import (
 	"net/http"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/store"
+	"balun/internal/config"
+	"balun/internal/store"
 )
 
 type logSettingsView struct {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/secrets"
+	"balun/internal/secrets"
 )
 
 func TestSealAndOpen(t *testing.T) {

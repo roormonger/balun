@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/testutil"
+	"balun/internal/testutil"
 )
 
 func TestInstallDownloaderInHolyArrs(t *testing.T) {
@@ -13,7 +13,7 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 	f := testutil.NewFakeHolyArrs("")
 	defer f.Close()
 
-	form := map[string]any{"kind": "sab", "url": "http://holy-transcode:8080/sab", "category": "tv", "apply": true}
+	form := map[string]any{"kind": "sab", "url": "http://balun:8080/sab", "category": "tv", "apply": true}
 
 	// no HolyArrs connection yet
 	if code, out := call(t, "POST", api+"/holyarrs/downloader", form); code != 400 || !strings.Contains(out["_raw"].(string), "connect to the HolyArrs API") {
@@ -31,7 +31,7 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 
 	// bad address / category
 	for _, bad := range []map[string]any{
-		{"kind": "sab", "url": "holy-transcode:8080", "category": "tv"},
+		{"kind": "sab", "url": "balun:8080", "category": "tv"},
 		{"kind": "sab", "url": "http://u:p@host:1/sab", "category": "tv"},
 		{"kind": "sab", "url": "http://host:1/sab", "category": ""},
 		{"kind": "sab", "url": "http://host:1/sab", "category": "a/b"},
@@ -62,7 +62,7 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 		t.Fatal("the answer must not carry the secret")
 	}
 	b := f.Bodies[0]
-	if b["kind"] != "sabnzbd" || b["secret"] != "sabkey123" || b["category"] != "tv" || b["url"] != "http://holy-transcode:8080/sab" ||
+	if b["kind"] != "sabnzbd" || b["secret"] != "sabkey123" || b["category"] != "tv" || b["url"] != "http://balun:8080/sab" ||
 		b["clear_finished"] != true || b["writable"] != true || b["own_only"] != true || b["allow_local_network"] != true {
 		t.Fatalf("body: %v", b)
 	}
@@ -75,7 +75,7 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 	}
 
 	// qBittorrent: the API key, no user name, and Remove after seeding on
-	code, out = call(t, "POST", api+"/holyarrs/downloader", map[string]any{"kind": "qbit", "url": "http://holy-transcode:8080/qbit", "category": "movies", "apply": true})
+	code, out = call(t, "POST", api+"/holyarrs/downloader", map[string]any{"kind": "qbit", "url": "http://balun:8080/qbit", "category": "movies", "apply": true})
 	if code != 200 || out["action"] != "create" || len(f.Downloaders) != 2 {
 		t.Fatalf("qbit: %d %v", code, out["_raw"])
 	}

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/backend/sab"
-	"holytranscode/internal/testutil"
+	"balun/internal/backend/sab"
+	"balun/internal/testutil"
 )
 
 func TestVersionCategoriesAndJobs(t *testing.T) {

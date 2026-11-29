@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
 )
 
 // Skip reasons.

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"holytranscode/internal/pathmap"
+	"balun/internal/pathmap"
 )
 
 const (

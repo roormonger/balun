@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
 )
 
 func profile() config.Profile {

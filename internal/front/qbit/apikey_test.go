@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/config"
+	"balun/internal/config"
 )
 
 // HolyArrs can sign in with an API key (qBittorrent 5.2 and newer) instead of a login.

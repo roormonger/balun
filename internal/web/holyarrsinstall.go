@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strings"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/holyarrs"
+	"balun/internal/config"
+	"balun/internal/holyarrs"
 )
 
 // installForm asks to add (or update) this app's downloader in HolyArrs.
@@ -55,7 +55,7 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 	f.URL = strings.TrimRight(strings.TrimSpace(f.URL), "/")
 	f.Category = strings.TrimSpace(f.Category)
 	if u, err := url.Parse(f.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-		return in, sent, errors.New("enter the address HolyArrs uses to reach this app, such as http://holy-transcode:8080/qbit (no name or password in it)")
+		return in, sent, errors.New("enter the address HolyArrs uses to reach this app, such as http://balun:8080/qbit (no name or password in it)")
 	}
 	if f.Category == "" || strings.ContainsAny(f.Category, "/\\") {
 		return in, sent, errors.New("choose a category (1 to 64 characters, no slashes)")
@@ -67,7 +67,7 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 	}
 	switch f.Kind {
 	case "qbit":
-		in.Name, in.Kind = "Holy Transcode (qBittorrent)", "qbittorrent"
+		in.Name, in.Kind = "Balun (qBittorrent)", "qbittorrent"
 		e := cfg.Emulated
 		switch {
 		case e.APIKey != "":
@@ -80,7 +80,7 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 		in.AfterSeeding = &holyarrs.SeedingChoice{Remove: true}
 		sent.Extra = "Remove after seeding: on"
 	case "sab":
-		in.Name, in.Kind = "Holy Transcode (SABnzbd)", "sabnzbd"
+		in.Name, in.Kind = "Balun (SABnzbd)", "sabnzbd"
 		if cfg.EmulatedSab.APIKey == "" {
 			return in, sent, errors.New("set an API key for HolyArrs (in the HolyArrs card above) and save it first")
 		}

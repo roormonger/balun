@@ -1,8 +1,8 @@
 # Stack for Dockhand (or `docker compose up -d`). Adjust the host paths on the left.
 services:
-  holy-transcode:
-    image: ghcr.io/roormonger/holy-transcode:latest
-    container_name: holy-transcode
+  balun:
+    image: ghcr.io/roormonger/balun:latest
+    container_name: balun
     restart: unless-stopped
     environment:
       # Optional. Password for the web GUI (wins over one set in Settings; see the README):
@@ -19,12 +19,12 @@ services:
     ports:
       - "8080:8080"   # web GUI
       # The backend port: the emulated qBittorrent and SABnzbd both answer here, so HolyArrs is
-      # given http://holy-transcode:8081 for its torrent and its usenet downloader alike.
+      # given http://balun:8081 for its torrent and its usenet downloader alike.
       - "8081:8081"
     volumes:
-      - holy-transcode-data:/data
+      - balun-data:/data
       - /path/to/downloads:/downloads:ro
       - /path/to/transcoded:/transcoded
       - /path/to/scratch:/work
 volumes:
-  holy-transcode-data:
+  balun-data:

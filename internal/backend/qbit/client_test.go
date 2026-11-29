@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	backend "holytranscode/internal/backend/qbit"
-	"holytranscode/internal/testutil"
+	backend "balun/internal/backend/qbit"
+	"balun/internal/testutil"
 )
 
 func TestSigningInWithAnAPIKey(t *testing.T) {

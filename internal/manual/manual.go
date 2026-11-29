@@ -19,13 +19,13 @@ import (
 	"sync"
 	"time"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
-	"holytranscode/internal/fsutil"
-	"holytranscode/internal/pathmap"
-	"holytranscode/internal/pipeline"
-	"holytranscode/internal/sched"
-	"holytranscode/internal/store"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
+	"balun/internal/fsutil"
+	"balun/internal/pathmap"
+	"balun/internal/pipeline"
+	"balun/internal/sched"
+	"balun/internal/store"
 )
 
 // Output modes.
@@ -246,7 +246,7 @@ func collect(paths []string, p config.Profile) (ScanResult, error) {
 				return nil
 			}
 			name := d.Name()
-			if d.IsDir() || strings.HasPrefix(name, ".holytranscode-") || !hasExt(fp, p.Files.Extensions) {
+			if d.IsDir() || strings.HasPrefix(name, ".balun-") || !hasExt(fp, p.Files.Extensions) {
 				return nil
 			}
 			info, err := d.Info()
@@ -527,7 +527,7 @@ func moveFile(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
 	}
-	tmp := filepath.Join(filepath.Dir(dst), ".holytranscode-"+filepath.Base(dst)+".partial")
+	tmp := filepath.Join(filepath.Dir(dst), ".balun-"+filepath.Base(dst)+".partial")
 	in, err := os.Open(src)
 	if err != nil {
 		return err

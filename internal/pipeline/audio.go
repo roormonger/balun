@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
 )
 
 // Audio modes of an output track.

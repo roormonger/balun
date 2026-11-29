@@ -13,7 +13,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/internal/web/dist ./internal/web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/holytranscode ./cmd/holytranscode
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/balun ./cmd/balun
 
 # 3. A static ffmpeg build with NVENC/NVDEC (BtbN builds; the NVIDIA libraries themselves
 #    are injected at run time by the NVIDIA container toolkit).
@@ -30,9 +30,9 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /ff/ffmpeg /ff/ffprobe /usr/local/bin/
-COPY --from=build /out/holytranscode /holytranscode
+COPY --from=build /out/balun /balun
 ENV DATA_DIR=/data WEB_LISTEN=:8080 BACKEND_LISTEN=:8081 \
     NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 VOLUME /data
 EXPOSE 8080 8081
-ENTRYPOINT ["/holytranscode"]
+ENTRYPOINT ["/balun"]

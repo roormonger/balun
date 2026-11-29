@@ -7,7 +7,7 @@ import (
 	"os"
 	"os/signal"
 
-	"holytranscode/internal/testutil"
+	"balun/internal/testutil"
 )
 
 func main() {

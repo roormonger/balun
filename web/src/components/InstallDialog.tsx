@@ -53,7 +53,7 @@ export function InstallDialog({ kind, label, defaultUrl, onClose }: { kind: 'qbi
             <TextField value={url} onChange={(v) => edit(() => setUrl(v))}>
               <Label>Address HolyArrs uses to reach this app</Label>
               <Input variant="secondary" />
-              <p className="text-xs text-muted">From HolyArrs's side, not your browser's: in Docker, the container name (http://holy-transcode:8081).</p>
+              <p className="text-xs text-muted">From HolyArrs's side, not your browser's: in Docker, the container name (http://balun:8081).</p>
             </TextField>
             {cats.length > 0 ? (
               <Pick label="Category" value={chosen} options={cats.map((c) => ({ id: c, label: c }))} onChange={(v) => edit(() => setCategory(v))} />

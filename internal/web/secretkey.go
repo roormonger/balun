@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"holytranscode/internal/auth"
+	"balun/internal/auth"
 )
 
 type secretKeyStatus struct {

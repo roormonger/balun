@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/config"
+	"balun/internal/config"
 )
 
 func TestShowingTheEncryptionKey(t *testing.T) {

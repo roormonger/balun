@@ -28,7 +28,7 @@ export default function Login({ onSignedIn }: { onSignedIn: (s: AuthStatus) => v
       <Card className="w-full max-w-sm">
         <Card.Header>
           <img src={logo} alt="" className="mb-2 size-16" />
-          <Card.Title>Holy Transcode</Card.Title>
+          <Card.Title>Balun</Card.Title>
           <Card.Description>Enter the password to continue.</Card.Description>
         </Card.Header>
         <Card.Content>

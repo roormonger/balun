@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/store"
+	"balun/internal/config"
+	"balun/internal/store"
 )
 
 func open(t *testing.T) (*config.Service, *store.Store, string) {

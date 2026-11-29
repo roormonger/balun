@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"holytranscode/internal/config"
+	"balun/internal/config"
 )
 
 // ErrNotConfigured means no real SABnzbd URL has been saved yet.

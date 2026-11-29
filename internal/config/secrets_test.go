@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/secrets"
-	"holytranscode/internal/store"
+	"balun/internal/config"
+	"balun/internal/secrets"
+	"balun/internal/store"
 )
 
 func boxFor(t *testing.T, passphrase string) *secrets.Box {

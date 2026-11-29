@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	backend "holytranscode/internal/backend/qbit"
-	sabbackend "holytranscode/internal/backend/sab"
-	"holytranscode/internal/config"
+	backend "balun/internal/backend/qbit"
+	sabbackend "balun/internal/backend/sab"
+	"balun/internal/config"
 )
 
 // profilesView is everything the Profiles page needs in one response.

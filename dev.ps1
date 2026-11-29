@@ -7,7 +7,7 @@
   .\dev.ps1 -SkipWeb   # only Go changed: skip the (fast) frontend build
   .\dev.ps1 -Stop      # just stop the running app
 
-  Settings persist in .\data (same as `go run ./cmd/holytranscode`).
+  Settings persist in .\data (same as `go run ./cmd/balun`).
   Logs go to .\bin\dev.log.
 #>
 [CmdletBinding()]
@@ -23,13 +23,13 @@ $root = $PSScriptRoot
 Set-Location $root
 
 $binDir = Join-Path $root 'bin'
-$exe = Join-Path $binDir 'holytranscode.exe'
+$exe = Join-Path $binDir 'balun.exe'
 $log = Join-Path $binDir 'dev.log'
 New-Item -ItemType Directory -Force $binDir | Out-Null
 
 function Stop-App {
-    # Any holytranscode process: ours from the last run, or one started with `go run`.
-    $procs = Get-Process -Name 'holytranscode' -ErrorAction SilentlyContinue
+    # Any balun process: ours from the last run, or one started with `go run`.
+    $procs = Get-Process -Name 'balun' -ErrorAction SilentlyContinue
     if ($procs) {
         $procs | Stop-Process -Force
         $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
@@ -54,7 +54,7 @@ if (-not $SkipWeb) {
 }
 
 Write-Host 'Building Go binary...'
-go build -o $exe ./cmd/holytranscode
+go build -o $exe ./cmd/balun
 if ($LASTEXITCODE) { throw 'go build failed' }
 
 # Make sure nothing else is holding our ports (e.g. a different app on 8080).

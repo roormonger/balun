@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"holytranscode/internal/config"
-	"holytranscode/internal/holyarrs"
+	"balun/internal/config"
+	"balun/internal/holyarrs"
 )
 
 // holyView is this app's connection to the HolyArrs API, without the key.

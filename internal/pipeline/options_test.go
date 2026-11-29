@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/config"
+	"balun/internal/config"
 
-	"holytranscode/internal/ffmpeg"
+	"balun/internal/ffmpeg"
 )
 
 func TestVideoOptionsInPlanAndArgs(t *testing.T) {

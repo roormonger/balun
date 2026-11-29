@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	backend "holytranscode/internal/backend/qbit"
-	sabbackend "holytranscode/internal/backend/sab"
-	"holytranscode/internal/config"
-	front "holytranscode/internal/front/qbit"
-	sabfront "holytranscode/internal/front/sab"
-	"holytranscode/internal/store"
-	"holytranscode/internal/testutil"
-	"holytranscode/internal/web"
+	backend "balun/internal/backend/qbit"
+	sabbackend "balun/internal/backend/sab"
+	"balun/internal/config"
+	front "balun/internal/front/qbit"
+	sabfront "balun/internal/front/sab"
+	"balun/internal/store"
+	"balun/internal/testutil"
+	"balun/internal/web"
 )
 
 // Both emulated clients answer on the one backend port, with no path added.

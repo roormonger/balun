@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"holytranscode/internal/ffmpeg"
-	"holytranscode/internal/testutil"
+	"balun/internal/ffmpeg"
+	"balun/internal/testutil"
 )
 
 func TestFolderPicker(t *testing.T) {

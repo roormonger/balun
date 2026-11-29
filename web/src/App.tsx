@@ -60,7 +60,7 @@ export default function App() {
         <div className="flex h-14 items-center gap-8 px-6">
           <span className="flex items-center gap-2 text-base font-semibold">
             <img src={logo} alt="" className="size-8" />
-            Holy Transcode
+            Balun
           </span>
           <nav className="flex gap-1">
             {links.map((l) => (

@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	backend "holytranscode/internal/backend/sab"
-	"holytranscode/internal/config"
-	front "holytranscode/internal/front/sab"
-	"holytranscode/internal/store"
-	"holytranscode/internal/testutil"
+	backend "balun/internal/backend/sab"
+	"balun/internal/config"
+	front "balun/internal/front/sab"
+	"balun/internal/store"
+	"balun/internal/testutil"
 )
 
 const holyKey = "holy-emulated-key"

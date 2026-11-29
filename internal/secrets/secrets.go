@@ -71,7 +71,7 @@ func keyFromText(s string) []byte {
 	if b, err := hex.DecodeString(s); err == nil && len(b) == 32 {
 		return b
 	}
-	sum := sha256.Sum256([]byte("holy-transcode secret key v1\x00" + s))
+	sum := sha256.Sum256([]byte("balun secret key v1\x00" + s))
 	return sum[:]
 }
 

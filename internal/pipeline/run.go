@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"holytranscode/internal/ffmpeg"
+	"balun/internal/ffmpeg"
 )
 
 // tailBuffer keeps the last bytes written to it (ffmpeg's error explanation is at the end).

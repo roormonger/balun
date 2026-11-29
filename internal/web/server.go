@@ -17,17 +17,17 @@ import (
 	"strings"
 	"time"
 
-	"holytranscode/internal/auth"
-	backend "holytranscode/internal/backend/qbit"
-	sabbackend "holytranscode/internal/backend/sab"
-	"holytranscode/internal/config"
-	"holytranscode/internal/ffmpeg"
-	front "holytranscode/internal/front/qbit"
-	sabfront "holytranscode/internal/front/sab"
-	"holytranscode/internal/holyarrs"
-	"holytranscode/internal/manual"
-	"holytranscode/internal/pathmap"
-	"holytranscode/internal/store"
+	"balun/internal/auth"
+	backend "balun/internal/backend/qbit"
+	sabbackend "balun/internal/backend/sab"
+	"balun/internal/config"
+	"balun/internal/ffmpeg"
+	front "balun/internal/front/qbit"
+	sabfront "balun/internal/front/sab"
+	"balun/internal/holyarrs"
+	"balun/internal/manual"
+	"balun/internal/pathmap"
+	"balun/internal/store"
 )
 
 //go:embed all:dist

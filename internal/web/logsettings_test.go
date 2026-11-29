@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"holytranscode/internal/store"
+	"balun/internal/store"
 )
 
 func TestLogSettingsAndPurging(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"holytranscode/internal/auth"
+	"balun/internal/auth"
 )
 
 func init() { auth.Iterations = 1000 } // fast hashing for tests

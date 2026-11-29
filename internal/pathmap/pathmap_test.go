@@ -3,7 +3,7 @@ package pathmap_test
 import (
 	"testing"
 
-	"holytranscode/internal/pathmap"
+	"balun/internal/pathmap"
 )
 
 func TestMap(t *testing.T) {

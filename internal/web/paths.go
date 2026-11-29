@@ -6,11 +6,11 @@ import (
 	"path"
 	"strings"
 
-	backend "holytranscode/internal/backend/qbit"
-	sabbackend "holytranscode/internal/backend/sab"
-	"holytranscode/internal/config"
-	"holytranscode/internal/fsutil"
-	"holytranscode/internal/pathmap"
+	backend "balun/internal/backend/qbit"
+	sabbackend "balun/internal/backend/sab"
+	"balun/internal/config"
+	"balun/internal/fsutil"
+	"balun/internal/pathmap"
 )
 
 // savePathMap stores the folder mapping rules of one download client ("qbit", the

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"sync"
 
-	"holytranscode/internal/pathmap"
-	"holytranscode/internal/secrets"
-	"holytranscode/internal/store"
+	"balun/internal/pathmap"
+	"balun/internal/secrets"
+	"balun/internal/store"
 )
 
 const section = "clients"
