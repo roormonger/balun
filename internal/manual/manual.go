@@ -24,6 +24,7 @@ import (
 	"balun/internal/fsutil"
 	"balun/internal/pathmap"
 	"balun/internal/pipeline"
+	"balun/internal/report"
 	"balun/internal/sched"
 	"balun/internal/store"
 )
@@ -690,6 +691,43 @@ func (m *Manager) List() ([]Job, error) {
 		out = append(out, j)
 	}
 	return out, nil
+}
+
+// Item sums up the jobs made for one download, for the progress reported to the connected apps.
+func (m *Manager) Item(kind, clientID, itemID string) report.Item {
+	jobs, err := m.st.ListAutoJobs(kind, clientID, itemID)
+	if err != nil || len(jobs) == 0 {
+		return report.Item{}
+	}
+	it := report.Item{Known: true}
+	var weighted, total float64
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range jobs {
+		p := 0.0
+		switch j.Status {
+		case store.JobQueued:
+			it.Active = true
+		case store.JobRunning:
+			it.Active = true
+			p = m.live[j.ID].Progress
+		case store.JobFailed:
+			it.Failed = true
+			p = 1
+		default: // done, skipped, cancelled: nothing more to wait for
+			p = 1
+		}
+		w := float64(j.SrcSize)
+		if w <= 0 {
+			w = 1
+		}
+		weighted += p * w
+		total += w
+	}
+	if total > 0 {
+		it.Progress = weighted / total
+	}
+	return it
 }
 
 // Cancel stops a queued or running job.

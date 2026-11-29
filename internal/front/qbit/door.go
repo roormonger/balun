@@ -21,6 +21,7 @@ import (
 	backend "balun/internal/backend/qbit"
 	"balun/internal/config"
 	"balun/internal/front/frontutil"
+	"balun/internal/report"
 	"balun/internal/store"
 )
 
@@ -37,6 +38,7 @@ type Door struct {
 	cfg  *config.Service
 	prov *backend.Provider
 	st   *store.Store
+	rep  *report.Reporter
 
 	mu       sync.Mutex
 	sessions map[string]time.Time
@@ -46,6 +48,9 @@ type Door struct {
 func New(cfg *config.Service, prov *backend.Provider, st *store.Store) *Door {
 	return &Door{cfg: cfg, prov: prov, st: st, sessions: map[string]time.Time{}}
 }
+
+// SetReporter makes the door report progress that includes the transcode (see package report).
+func (d *Door) SetReporter(r *report.Reporter) { d.rep = r }
 
 // ServeHTTP implements http.Handler.
 func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -216,13 +221,34 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 		return "backend error: " + frontutil.Truncate(err.Error(), 120)
 	}
 	defer resp.Body.Close()
+	var patched []byte
+	if r.URL.Path == "/api/v2/torrents/info" && resp.StatusCode == http.StatusOK && d.rep != nil && d.rep.On() {
+		if raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes)); err == nil {
+			cid := id
+			if cid == "" {
+				cid = d.prov.DefaultID()
+			}
+			if patched = d.patchTorrents(raw, cid); patched == nil {
+				patched = raw // read it, so send what was read
+			}
+		}
+	}
 	for k, vv := range resp.Header {
 		if backend.SkipHeader(k) || strings.EqualFold(k, "Set-Cookie") { // never leak the real client's session
+			continue
+		}
+		if patched != nil && strings.EqualFold(k, "Content-Length") {
 			continue
 		}
 		for _, v := range vv {
 			w.Header().Add(k, v)
 		}
+	}
+	if patched != nil {
+		w.Header().Set("Content-Length", strconv.Itoa(len(patched)))
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(patched)
+		return ""
 	}
 	if resp.ContentLength >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))

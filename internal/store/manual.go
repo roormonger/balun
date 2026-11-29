@@ -143,3 +143,22 @@ func (s *Store) DeleteFinishedManualJobs() (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+// ListAutoJobs returns the jobs made for one download of a download client.
+func (s *Store) ListAutoJobs(kind, clientID, itemID string) ([]ManualJob, error) {
+	rows, err := s.db.Query(`SELECT `+manualCols+` FROM manual_jobs WHERE origin=? AND client_kind=? AND client_id=? AND item_id=? ORDER BY id`,
+		OriginAuto, kind, clientID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ManualJob
+	for rows.Next() {
+		j, err := scanManual(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}

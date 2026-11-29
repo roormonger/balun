@@ -15,6 +15,7 @@ import (
 	"balun/internal/config"
 	"balun/internal/manual"
 	"balun/internal/pathmap"
+	"balun/internal/report"
 	"balun/internal/store"
 )
 
@@ -131,20 +132,8 @@ func (w *Watcher) Poll(ctx context.Context) {
 	}
 }
 
-// torrentDone says whether a torrent has all its data and is in a state where the files can be
-// read: seeding in any form ("uploading", "stalledUP", "pausedUP", ...), but not being checked,
-// moved or broken.
-func torrentDone(t backend.Torrent) bool {
-	if t.Progress < 1 {
-		return false
-	}
-	for _, bad := range []string{"checking", "moving", "missing", "error", "allocating", "unknown"} {
-		if strings.HasPrefix(t.State, bad) {
-			return false
-		}
-	}
-	return true
-}
+// torrentDone says whether a torrent has all its data and can be read.
+func torrentDone(t backend.Torrent) bool { return report.QbitDone(t.State, t.Progress) }
 
 // item is a download as the watcher sees it, whichever client it is in.
 type item struct {

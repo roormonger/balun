@@ -376,6 +376,16 @@ func (p *Provider) Client() (*Client, error) {
 	return nil, ErrNotConfigured
 }
 
+// DefaultID is the id of the client that plain requests go to ("" when there is none).
+func (p *Provider) DefaultID() string {
+	for _, c := range p.cfg.Get().Sabs {
+		if c.Active() {
+			return c.ID
+		}
+	}
+	return ""
+}
+
 // ByID returns the client with this id. A disabled or unknown one is an error.
 func (p *Provider) ByID(id string) (*Client, error) {
 	s, ok := p.cfg.Get().SabByID(id)

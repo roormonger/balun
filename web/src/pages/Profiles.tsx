@@ -205,7 +205,7 @@ function SharedSettings({ view, onView }: { view: ProfilesView; onView: (v: Prof
       />
       <p className="-mt-2 text-xs text-muted">
         When on, a download that finishes in a profile&apos;s category is queued for processing and the result goes to the profile&apos;s output folder. Downloads that were already
-        finished when a category is first watched are left alone. Sonarr and Radarr are not told about the result yet: they still import the original.
+        finished when a category is first watched are left alone. Sonarr and Radarr see the transcode in the progress bar, but are not yet pointed at the new file: they still import the original.
       </p>
       <Pick
         label="If a transcode fails"

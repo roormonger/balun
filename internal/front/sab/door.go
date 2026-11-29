@@ -19,6 +19,7 @@ import (
 	backend "balun/internal/backend/sab"
 	"balun/internal/config"
 	"balun/internal/front/frontutil"
+	"balun/internal/report"
 	"balun/internal/store"
 )
 
@@ -32,7 +33,11 @@ type Door struct {
 	cfg  *config.Service
 	prov *backend.Provider
 	st   *store.Store
+	rep  *report.Reporter
 }
+
+// SetReporter makes the door report progress that includes the transcode (see package report).
+func (d *Door) SetReporter(r *report.Reporter) { d.rep = r }
 
 // New creates the front door.
 func New(cfg *config.Service, prov *backend.Provider, st *store.Store) *Door {
@@ -147,13 +152,39 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 		return "backend error: " + frontutil.Truncate(err.Error(), 120)
 	}
 	defer resp.Body.Close()
+	var patched []byte
+	if mode := r.URL.Query().Get("mode"); (mode == "queue" || mode == "history") && resp.StatusCode == http.StatusOK && d.rep != nil && d.rep.On() {
+		if raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes)); err == nil {
+			cid := id
+			if cid == "" {
+				cid = d.prov.DefaultID()
+			}
+			if mode == "queue" {
+				patched = d.patchQueue(r.Context(), cl, raw, cid)
+			} else {
+				patched = d.patchHistory(raw, cid)
+			}
+			if patched == nil {
+				patched = raw // read it, so send what was read
+			}
+		}
+	}
 	for k, vv := range resp.Header {
 		if backend.SkipHeader(k) { // never leak the real SABnzbd's session
+			continue
+		}
+		if patched != nil && strings.EqualFold(k, "Content-Length") {
 			continue
 		}
 		for _, v := range vv {
 			w.Header().Add(k, v)
 		}
+	}
+	if patched != nil {
+		w.Header().Set("Content-Length", strconv.Itoa(len(patched)))
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(patched)
+		return ""
 	}
 	if resp.ContentLength >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))

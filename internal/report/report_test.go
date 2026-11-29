@@ -1,0 +1,128 @@
+package report_test
+
+import (
+	"math"
+	"path/filepath"
+	"testing"
+
+	"balun/internal/config"
+	"balun/internal/report"
+	"balun/internal/store"
+)
+
+type fakeJobs map[string]report.Item
+
+func (f fakeJobs) Item(kind, clientID, itemID string) report.Item { return f[itemID] }
+
+func setup(t *testing.T, jobs fakeJobs) (*report.Reporter, *store.Store, *config.Service) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg, err := config.Load(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := config.DefaultProfile()
+	p.Name, p.Category, p.SabCategory = "TV", "tv", "tv-usenet"
+	if _, err := cfg.SaveProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	e := cfg.Engine()
+	e.AutoProcess = true // the default share is 90%
+	if err := cfg.SetEngine(e); err != nil {
+		t.Fatal(err)
+	}
+	return report.New(cfg, st, jobs), st, cfg
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+func TestTheDownloadFillsTheFirstPartOfTheBar(t *testing.T) {
+	r, _, _ := setup(t, fakeJobs{})
+	d := r.Decide("qbit", "q", "a", "tv", 0.5, false)
+	if d.Mode != report.Downloading || !near(d.Progress, 0.45) {
+		t.Fatalf("half downloaded: %+v", d)
+	}
+}
+
+func TestTheTranscodeFillsTheRestAndCompletionWaitsForIt(t *testing.T) {
+	jobs := fakeJobs{}
+	r, st, _ := setup(t, jobs)
+
+	// finished, but the watcher has not looked yet: held at the end of the download part
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Processing || !near(d.Progress, 0.9) {
+		t.Fatalf("not yet seen by the watcher: %+v", d)
+	}
+	// the transcode is half done
+	jobs["a"] = report.Item{Known: true, Active: true, Progress: 0.5}
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Processing || !near(d.Progress, 0.95) {
+		t.Fatalf("half transcoded: %+v", d)
+	}
+	// never more than 99.9% until it is finished
+	jobs["a"] = report.Item{Known: true, Active: true, Progress: 1}
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Progress > 0.999 {
+		t.Fatalf("complete before it is: %+v", d)
+	}
+	// a progress that was reported is never taken back
+	jobs["a"] = report.Item{Known: true, Active: true, Progress: 0.1}
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Progress < 0.999 {
+		t.Fatalf("went backwards: %+v", d)
+	}
+	// finished: the real client's own state
+	jobs["a"] = report.Item{Known: true, Progress: 1}
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Pass {
+		t.Fatalf("done: %+v", d)
+	}
+	// handled by the watcher with nothing to process (no video): also the real state
+	st.MarkHandled("qbit", "q", "novideo")
+	if d := r.Decide("qbit", "q", "novideo", "tv", 1, true); d.Mode != report.Pass {
+		t.Fatalf("handled without jobs: %+v", d)
+	}
+}
+
+func TestFailureIsHeldOnlyWhenTheEngineSaysSo(t *testing.T) {
+	jobs := fakeJobs{"a": {Known: true, Failed: true, Progress: 1}}
+	r, _, cfg := setup(t, jobs)
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Pass {
+		t.Fatalf("fail open imports the original: %+v", d)
+	}
+	e := cfg.Engine()
+	e.Queue.FailurePolicy = "fail_closed"
+	cfg.SetEngine(e)
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Failed {
+		t.Fatalf("fail closed: %+v", d)
+	}
+}
+
+func TestNothingChangesForOtherCategoriesOrWhenSwitchedOff(t *testing.T) {
+	r, _, cfg := setup(t, fakeJobs{})
+	if d := r.Decide("qbit", "q", "x", "movies", 0.5, false); d.Mode != report.Pass {
+		t.Fatalf("a category without a profile: %+v", d)
+	}
+	if d := r.Decide("sab", "s", "x", "tv", 0.5, false); d.Mode != report.Pass {
+		t.Fatalf("the usenet category is a different one: %+v", d)
+	}
+	if d := r.Decide("sab", "s", "x", "tv-usenet", 0.5, false); d.Mode != report.Downloading {
+		t.Fatalf("the usenet category: %+v", d)
+	}
+	e := cfg.Engine()
+	e.AutoProcess = false
+	cfg.SetEngine(e)
+	if d := r.Decide("qbit", "q", "x", "tv", 0.5, false); d.Mode != report.Pass {
+		t.Fatalf("switched off: %+v", d)
+	}
+}
+
+func TestQbitDone(t *testing.T) {
+	for state, want := range map[string]bool{"uploading": true, "stalledUP": true, "stoppedUP": true, "checkingUP": false, "moving": false, "error": false, "missingFiles": false} {
+		if got := report.QbitDone(state, 1); got != want {
+			t.Errorf("%s: %v", state, got)
+		}
+	}
+	if report.QbitDone("uploading", 0.99) {
+		t.Error("not all the data yet")
+	}
+}
