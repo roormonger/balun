@@ -177,3 +177,8 @@ A profile's "Subtitle files next to the video" decides what happens to subtitle 
 
 When originals are replaced, kept subtitle files are moved with the new file so they still match it.
 
+## Dashboard queue and results that are not smaller
+
+- The Queue on the Dashboard lists the downloads still coming in (with the progress Sonarr and Radarr are told) and the jobs waiting for a free slot. A download that has finished is no longer listed: the transcode takes over in Active jobs, and once it is done and imported (the app removes it) it is gone for good. The Completed jobs list is the record.
+- Under a running job's progress bar, one line says what it is doing: reading the file, encoding video and audio, checking the result, saving the result.
+- A profile's "If the result is not smaller than the original" decides what happens when a transcode saves less than 2% or is larger: **Treat it as a failed job** (the default; the original is imported when failures are let through), **Use the original file instead** (the job is skipped with a note and nothing is published), or **Keep the result**, up to a limit: with a limit above 0, a result more than that many percent larger than the original is dropped and the original is used (0 keeps it however large). Keeping larger results suits a library that should all be one codec.

@@ -25,8 +25,8 @@ type Request struct {
 	Opt     Options
 	// OnProgress reports the overall fraction done (0..1) and the current stage.
 	OnProgress func(frac float64, stage string)
-	// OnSteps is called once the plan is made, with short lines saying what is done to each track.
-	OnSteps func(steps []string)
+	// OnHeadline is called once the plan is made, with one line saying what the encode does.
+	OnHeadline func(headline string)
 	// Log receives the processing flow, one line at a time (optional). Levels are the
 	// store.Level* constants.
 	Log func(level, stage, msg string)
@@ -43,6 +43,8 @@ type Result struct {
 	Plan       Plan
 	// UsedHWDecode says whether the CUDA decoder was used (false after a fallback).
 	UsedHWDecode bool
+	// SkipNote, when set, says why a skip happened in more words than SkipText.
+	SkipNote string
 	// The tracks of the source that the result does not have.
 	AudioRemoved, SubsRemoved int
 	// ExternalKeep are the external subtitle files to copy beside the published result.
@@ -155,8 +157,8 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	}
 	res.Plan = plan
 	res.AudioRemoved, res.SubsRemoved = plan.Removed(info)
-	if req.OnSteps != nil && !plan.Skip {
-		req.OnSteps(plan.ShortSteps(info))
+	if req.OnHeadline != nil && !plan.Skip {
+		req.OnHeadline(plan.Headline())
 	}
 	for _, l := range plan.Describe() {
 		req.log(store.LevelInfo, "plan", "%s", l)
@@ -275,8 +277,22 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 			_ = os.RemoveAll(req.JobDir)
 			return res, ctx.Err()
 		}
+		var se *SizeError
+		if errors.As(err, &se) && req.Profile.Verify.IfLarger != "fail" {
+			// The profile says to use the original instead of a result that is not smaller.
+			res.Skipped, res.SkipReason = true, SkipLarger
+			res.SkipNote = fmt.Sprintf("the result was %s, so the original is kept", sizeWords(se))
+			req.log(store.LevelInfo, "verify", "%s (%s against %s)", res.SkipNote, humanBytes(se.Out), humanBytes(se.Src))
+			_ = os.RemoveAll(req.JobDir)
+			return res, nil
+		}
 		req.log(store.LevelError, "verify", "the result failed its checks: %v", err)
 		return fail(err)
+	}
+	if res.SrcSize > 0 {
+		if st, err := os.Stat(dst); err == nil && float64(st.Size()) >= float64(res.SrcSize)*0.98 {
+			req.log(store.LevelWarn, "verify", "the result is not smaller than the source (%s against %s); the profile keeps it", humanBytes(st.Size()), humanBytes(res.SrcSize))
+		}
 	}
 	out, err := os.Stat(dst)
 	if err != nil {
@@ -290,6 +306,15 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	res.ExternalKeep = plan.ExtKeep
 	req.progress(1, "done")
 	return res, nil
+}
+
+// sizeWords says how a result compares with its source: "5% larger" or "1% smaller".
+func sizeWords(e *SizeError) string {
+	l := e.Larger()
+	if l >= 0 {
+		return fmt.Sprintf("%.0f%% larger than the source", l)
+	}
+	return fmt.Sprintf("only %.0f%% smaller than the source", -l)
 }
 
 func savedText(src, out int64) string {

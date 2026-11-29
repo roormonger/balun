@@ -17,6 +17,7 @@ const (
 	SkipNoVideo     = "no_video"
 	SkipHEVCSource  = "hevc_source"
 	SkipNothingToDo = "nothing_to_do"
+	SkipLarger      = "larger"
 )
 
 // Plan says what the output file will contain.
@@ -427,6 +428,8 @@ func SkipText(reason string) string {
 		return "no video stream"
 	case SkipHEVCSource:
 		return "already in the wanted video codec (the profile skips those)"
+	case SkipLarger:
+		return "the result was not smaller than the source, so the original is kept"
 	case SkipNothingToDo:
 		return "nothing to change (already the wanted codec and container, with the wanted tracks)"
 	}
@@ -547,47 +550,23 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// ShortSteps is Steps in a few words each, for the line under a job's progress bar. ffmpeg does
-// all of it in one pass, so these are what that pass is doing, not a sequence.
-func (p Plan) ShortSteps(info *ffmpeg.Info) []string {
-	var out []string
-	audio, subs := p.Removed(info)
-	if audio > 0 {
-		out = append(out, "Removing "+plural(audio, "audio track", "audio tracks"))
-	}
-	if subs > 0 {
-		out = append(out, "Removing "+plural(subs, "subtitle track", "subtitle tracks"))
-	}
+// Headline says in one line what the encode is doing, for under a job's progress bar. ffmpeg does
+// the video, the audio and the subtitles in one pass, so this is what that pass is.
+func (p Plan) Headline() string {
+	var parts []string
 	if p.Video.Encode {
-		out = append(out, "Encoding video to "+codecLabel(p.Video.Codec))
+		parts = append(parts, "Encoding video to "+codecLabel(p.Video.Codec))
 	} else {
-		out = append(out, "Copying video")
+		parts = append(parts, "Copying video")
 	}
+	encodes := false
 	for _, a := range p.Audio {
-		name := trackName(a.Title, a.Lang)
-		if a.Mode == AudioCopy {
-			out = append(out, fmt.Sprintf("Copying audio: %s, %d-channel %s", name, a.Channels, a.Codec))
-		} else {
-			out = append(out, fmt.Sprintf("Encoding audio: %s", name))
+		if a.Mode == AudioEncode {
+			encodes = true
 		}
 	}
-	if n := len(p.ExtSubs); n > 0 {
-		out = append(out, "Embedding "+plural(n, "external subtitle file", "external subtitle files"))
+	if encodes {
+		parts = append(parts, "encoding audio")
 	}
-	if n := len(p.ExtKeep); n > 0 {
-		out = append(out, "Copying "+plural(n, "external subtitle file", "external subtitle files"))
-	}
-	convert := 0
-	for _, s := range p.Subs {
-		if s.Convert != "" {
-			convert++
-		}
-	}
-	if n := len(p.Subs) - convert; n > 0 {
-		out = append(out, "Copying "+plural(n, "subtitle track", "subtitle tracks"))
-	}
-	if convert > 0 {
-		out = append(out, "Converting "+plural(convert, "subtitle track", "subtitle tracks"))
-	}
-	return out
+	return strings.Join(parts, ", ")
 }

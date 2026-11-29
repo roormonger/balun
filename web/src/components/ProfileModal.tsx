@@ -532,6 +532,28 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                 ]}
                 onChange={(v) => edit((c) => (c.verify.fullDecode = v))}
               />
+              <Pick
+                className="w-full"
+                label="If the result is not smaller than the original"
+                hint="Re-encoding does not always save space. Keep the result when you want one codec for everything."
+                value={p.verify.ifLarger}
+                options={[
+                  { id: 'fail', label: 'Treat it as a failed job' },
+                  { id: 'keep', label: 'Keep the result (up to a limit)' },
+                  { id: 'original', label: 'Use the original file instead' },
+                ]}
+                onChange={(v) => edit((c) => (c.verify.ifLarger = v))}
+              />
+              {p.verify.ifLarger === 'keep' && (
+                <Num
+                  label="Keep it only if it is at most this much larger (%)"
+                  hint="0 keeps it however large. A result larger than the limit is dropped and the original is used."
+                  min={0}
+                  max={1000}
+                  value={p.verify.largerLimit}
+                  onChange={(v) => edit((c) => (c.verify.largerLimit = v))}
+                />
+              )}
               <div className="flex flex-col gap-2.5">
                 <Toggle label="Repair timestamps" description="Regenerates broken ones (old AVI / TS)." on={p.tidy.fixTimestamps} onChange={(v) => edit((c) => (c.tidy.fixTimestamps = v))} />
                 <Toggle label="Remove chapters" on={p.tidy.dropChapters} onChange={(v) => edit((c) => (c.tidy.dropChapters = v))} />

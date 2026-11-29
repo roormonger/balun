@@ -1,6 +1,7 @@
 import { Button, Chip, ProgressBar, Spinner, Table, toast } from '@heroui/react'
 import { useState, type ReactNode } from 'react'
-import { api, errMsg, formatBytes, type ManualJob, type ManualJobsResponse, type ManualStatus, type Profile } from '../api'
+import { Link } from 'react-router'
+import { api, errMsg, formatBytes, type Job, type JobsResponse, type ManualJob, type ManualJobsResponse, type ManualStatus, type Profile } from '../api'
 import { ErrorAlert } from '../pages/Dashboard'
 import { usePoll } from '../usePoll'
 import { JobLogModal } from './JobLogModal'
@@ -17,7 +18,15 @@ const statusColor: Record<ManualStatus, 'default' | 'accent' | 'success' | 'warn
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() || p
 
-const stageText: Record<string, string> = { starting: 'Starting', encoding: 'Encoding', probing: 'Reading the file', 'detecting black bars': 'Looking for black bars', verifying: 'Checking the result' }
+const stageText: Record<string, string> = {
+  starting: 'Starting',
+  probing: 'Reading the file',
+  'detecting black bars': 'Looking for black bars',
+  encoding: 'Encoding',
+  verifying: 'Checking the result',
+  publishing: 'Saving the result',
+  done: 'Finishing',
+}
 
 function savedText(j: ManualJob): string {
   if (j.status !== 'done' || !j.srcSize || !j.outSize) return ''
@@ -65,9 +74,9 @@ function Panel({ title, note, action, children }: { title: string; note?: ReactN
 const listBox = 'flex flex-col divide-y divide-separator rounded-xl border border-separator bg-surface'
 
 // The active jobs, the queue and the finished jobs, with the buttons to add and manage them.
-// `between` is shown after the active jobs and the queue, and before the completed jobs.
-export function JobBoard({ profiles, between }: { profiles: Profile[]; between?: ReactNode }) {
+export function JobBoard({ profiles }: { profiles: Profile[] }) {
   const { data, error, setData, reload } = usePoll<ManualJobsResponse>('/manual/jobs', 2000)
+  const { data: dl } = usePoll<JobsResponse>('/jobs', 3000)
   const [modal, setModal] = useState({ open: false, key: 0 })
   const [busy, setBusy] = useState('')
   const [logJob, setLogJob] = useState<ManualJob | null>(null)
@@ -88,6 +97,15 @@ export function JobBoard({ profiles, between }: { profiles: Profile[]; between?:
   const jobs = data.jobs
   const active = jobs.filter((j) => j.status === 'running')
   const queue = jobs.filter((j) => j.status === 'queued').sort((a, b) => a.id - b.id)
+  // Downloads still coming in. Finished ones are no longer of concern: a transcode takes over (the
+  // active jobs and the queue), or nothing is to be done, or the app has imported it and removed it.
+  const downloading: Job[] = (dl?.jobs ?? []).filter((t) => t.progress < 1 && (t.reportedState === 'downloading' || t.reportedState === 'passthrough'))
+  const setup =
+    dl && !dl.configured
+      ? { text: 'No download client is connected yet. Connect your qBittorrent or SABnzbd to follow downloads here.', to: '/settings', link: 'Go to Settings' }
+      : dl && dl.profiles === 0
+        ? { text: 'No profiles yet. Add one to choose which category to watch and transcode.', to: '/profiles', link: 'Go to Profiles' }
+        : null
   const finished = jobs.filter((j) => j.status !== 'queued' && j.status !== 'running').sort((a, b) => b.finished - a.finished || b.id - a.id)
 
   return (
@@ -129,23 +147,32 @@ export function JobBoard({ profiles, between }: { profiles: Profile[]; between?:
                     <ProgressBar.Fill />
                   </ProgressBar.Track>
                 </ProgressBar>
-                {j.stage === 'encoding' && j.steps.length > 0 ? (
-                  <ul className="flex flex-col gap-0.5 text-xs text-muted">
-                    {j.steps.map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-xs text-muted">{stageText[j.stage] ?? j.stage}</span>
-                )}
+                <span className="text-xs text-muted">{j.stage === 'encoding' && j.headline ? j.headline : (stageText[j.stage] ?? j.stage)}</span>
               </div>
             ))}
           </div>
         </Panel>
 
-        <Panel title="Queue" note={queue.length === 0 ? 'Nothing is waiting.' : `${queue.length} waiting. The next one starts when a slot frees up.`}>
+        <Panel
+          title="Queue"
+          note={
+            queue.length + downloading.length === 0
+              ? 'Nothing is waiting.'
+              : `${downloading.length} downloading, ${queue.length} waiting to be transcoded.`
+          }
+        >
+          {setup && (
+            <p className="text-sm text-muted">
+              {setup.text}{' '}
+              <Link className="text-accent underline" to={setup.to}>
+                {setup.link}
+              </Link>
+              .
+            </p>
+          )}
+          {dl?.error && <ErrorAlert text={`Could not read a download client: ${dl.error}`} />}
           <div className={listBox}>
-            {queue.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted">The queue is empty.</p>}
+            {queue.length + downloading.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted">The queue is empty.</p>}
             {queue.map((j, i) => (
               <div key={j.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="flex min-w-0 items-center gap-3">
@@ -153,7 +180,7 @@ export function JobBoard({ profiles, between }: { profiles: Profile[]; between?:
                   <div className="min-w-0">
                     <div className="font-medium break-all">{baseName(j.srcPath)}</div>
                     <div className="text-xs break-all text-muted">
-                      {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
+                      Waiting for a free slot · {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
                     </div>
                   </div>
                 </div>
@@ -162,11 +189,28 @@ export function JobBoard({ profiles, between }: { profiles: Profile[]; between?:
                 </Button>
               </div>
             ))}
+            {downloading.map((t) => (
+              <div key={t.clientId + t.hash} className="flex flex-col gap-1.5 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="font-medium break-all">{t.name}</div>
+                  <div className="text-xs text-muted">
+                    Downloading in {t.clientName || (t.client === 'sab' ? 'SABnzbd' : 'qBittorrent')} · {t.profile} · {formatBytes(t.size)}
+                  </div>
+                </div>
+                <ProgressBar aria-label={`${t.name} progress`} size="sm" value={t.progress * 100}>
+                  <ProgressBar.Output />
+                  <ProgressBar.Track>
+                    <ProgressBar.Fill />
+                  </ProgressBar.Track>
+                </ProgressBar>
+                <span className="text-xs text-muted">
+                  {t.reported !== null ? `Sonarr and Radarr are told ${Math.round(t.reported * 100)}%: the download, then the transcode` : 'Sonarr and Radarr see the real progress'}
+                </span>
+              </div>
+            ))}
           </div>
         </Panel>
       </div>
-
-      {between}
 
       <Panel
         title="Completed jobs"

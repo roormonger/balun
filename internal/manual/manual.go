@@ -57,7 +57,7 @@ type Manager struct {
 type liveState struct {
 	Progress float64
 	Stage    string
-	Steps    []string
+	Headline string // what the encode is doing, in one line
 }
 
 // New creates a manager. Set ENCODER=software to encode with libx265 on a machine without
@@ -463,14 +463,14 @@ func (m *Manager) EnqueueAuto(req AutoRequest) (EnqueueResult, error) {
 func (m *Manager) setLive(id int64, f float64, stage string) {
 	m.mu.Lock()
 	l := m.live[id]
-	m.live[id] = liveState{Progress: f, Stage: stage, Steps: l.Steps}
+	m.live[id] = liveState{Progress: f, Stage: stage, Headline: l.Headline}
 	m.mu.Unlock()
 }
 
-func (m *Manager) setSteps(id int64, steps []string) {
+func (m *Manager) setHeadline(id int64, headline string) {
 	m.mu.Lock()
 	l := m.live[id]
-	l.Steps = steps
+	l.Headline = headline
 	m.live[id] = l
 	m.mu.Unlock()
 }
@@ -555,7 +555,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 	res, err := pipeline.Process(ctx, m.tools, pipeline.Request{
 		Src: j.SrcPath, JobDir: jobDir, Profile: prof, Opt: m.opt,
 		OnProgress: func(f float64, stage string) { m.setLive(id, f, stage) },
-		OnSteps:    func(steps []string) { m.setSteps(id, steps) },
+		OnHeadline: func(h string) { m.setHeadline(id, h) },
 		Log:        func(level, stage, msg string) { m.logf(id, level, stage, "%s", msg) },
 	})
 	if res.OutName != "" || res.Skipped { // a plan was made (the probe did not fail)
@@ -583,9 +583,14 @@ func (m *Manager) run(ctx context.Context, id int64) {
 	case err != nil:
 		m.finish(j, store.JobFailed, err.Error())
 	case res.Skipped:
-		m.finish(j, store.JobSkipped, pipeline.SkipText(res.SkipReason))
+		note := pipeline.SkipText(res.SkipReason)
+		if res.SkipNote != "" {
+			note = res.SkipNote
+		}
+		m.finish(j, store.JobSkipped, note)
 	default:
 		defer os.RemoveAll(jobDir)
+		m.setLive(id, 1, "publishing")
 		m.logf(id, store.LevelInfo, "publish", "saving the result to %s", dest)
 		if err := moveFile(res.TempPath, dest); err != nil {
 			m.finish(j, store.JobFailed, "the result could not be saved: "+err.Error())
@@ -661,8 +666,8 @@ type Job struct {
 	Progress float64  `json:"progress"` // 0..1
 	Stage    string   `json:"stage"`
 	PlanText []string `json:"plan"`
-	// Steps say what the running job is doing to each track.
-	Steps []string `json:"steps"`
+	// Headline says, in one line, what the running job's encode is doing.
+	Headline string `json:"headline"`
 }
 
 // List returns every manual job, oldest first, with live progress for running ones.
@@ -675,14 +680,12 @@ func (m *Manager) List() ([]Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, r := range rows {
-		j := Job{ManualJob: r, PlanText: []string{}, Steps: []string{}}
+		j := Job{ManualJob: r, PlanText: []string{}}
 		switch r.Status {
 		case store.JobRunning:
 			if l, ok := m.live[r.ID]; ok {
 				j.Progress, j.Stage = l.Progress, l.Stage
-				if l.Steps != nil {
-					j.Steps = l.Steps
-				}
+				j.Headline = l.Headline
 			}
 		case store.JobDone:
 			j.Progress = 1

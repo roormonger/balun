@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -74,7 +75,7 @@ func TestStepsNameEveryTrack(t *testing.T) {
 	}
 }
 
-func TestShortStepsAndRemovedCounts(t *testing.T) {
+func TestHeadlineAndRemovedCounts(t *testing.T) {
 	info := &ffmpeg.Info{Streams: []ffmpeg.Stream{
 		{Index: 0, Type: "video", Codec: "h264"},
 		{Index: 1, Type: "audio", Codec: "eac3", Channels: 6, Lang: "eng"},
@@ -95,9 +96,61 @@ func TestShortStepsAndRemovedCounts(t *testing.T) {
 	if a, s := plan.Removed(info); a != 1 || s != 1 {
 		t.Fatalf("removed: %d audio, %d subtitles", a, s)
 	}
-	got := strings.Join(plan.ShortSteps(info), "|")
-	want := "Removing 1 audio track|Removing 1 subtitle track|Encoding video to HEVC|Encoding audio: English Stereo (AAC)|Copying audio: eng, 6-channel eac3|Copying 1 subtitle track|Converting 1 subtitle track"
-	if got != want {
-		t.Fatalf("steps:\n got %s\nwant %s", got, want)
+	if got := plan.Headline(); got != "Encoding video to HEVC, encoding audio" {
+		t.Fatalf("headline: %q", got)
+	}
+	plan.Video.Encode = false
+	plan.Audio = plan.Audio[1:]
+	if got := plan.Headline(); got != "Copying video" {
+		t.Fatalf("a remux: %q", got)
+	}
+}
+
+func TestWhatToDoWithAResultThatIsNotSmaller(t *testing.T) {
+	enc := Plan{Video: VideoPlan{Encode: true}}
+	mk := func(ifLarger string, limit int) config.Verify {
+		return config.Verify{IfLarger: ifLarger, LargerLimit: limit}
+	}
+	const src = int64(1000)
+
+	// smaller by enough: fine under every setting
+	for _, v := range []config.Verify{mk("fail", 0), mk("keep", 0), mk("original", 0)} {
+		if err := sizeCheck(700, src, enc, v); err != nil {
+			t.Fatalf("a smaller result: %v", err)
+		}
+	}
+	// 5% larger: a problem unless the profile keeps larger results up to a limit that allows it
+	var se *SizeError
+	for _, c := range []struct {
+		v    config.Verify
+		keep bool
+	}{
+		{mk("fail", 0), false}, {mk("original", 0), false}, {mk("keep", 0), true},
+		{mk("keep", 10), true}, {mk("keep", 5), true}, {mk("keep", 4), false},
+	} {
+		err := sizeCheck(1050, src, enc, c.v)
+		if (err == nil) != c.keep {
+			t.Errorf("5%% larger with %+v: kept=%v, err=%v", c.v, err == nil, err)
+		}
+		if err != nil && (!errors.As(err, &se) || se.Larger() < 4.99 || se.Larger() > 5.01) {
+			t.Errorf("the error says how much larger: %v", err)
+		}
+	}
+	// a result only 1% smaller is not worth having either (under 2% saved)
+	if err := sizeCheck(990, src, enc, mk("fail", 0)); err == nil {
+		t.Error("barely smaller")
+	}
+	if err := sizeCheck(990, src, enc, mk("keep", 0)); err != nil {
+		t.Errorf("barely smaller is kept when the profile keeps it: %v", err)
+	}
+	// a copy of the video (a remux) may be a little larger without it being a problem
+	if err := sizeCheck(1040, src, Plan{}, mk("fail", 0)); err != nil {
+		t.Errorf("a remux 4%% larger: %v", err)
+	}
+	if err := sizeCheck(1100, src, Plan{}, mk("fail", 0)); err == nil {
+		t.Error("a remux 10% larger")
+	}
+	if sizeWords(&SizeError{Out: 1050, Src: 1000}) != "5% larger than the source" || sizeWords(&SizeError{Out: 990, Src: 1000}) != "only 1% smaller than the source" {
+		t.Error("words")
 	}
 }

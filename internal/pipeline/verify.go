@@ -80,12 +80,8 @@ func verify(ctx context.Context, tools *ffmpeg.Tools, src *ffmpeg.Info, srcSize 
 	}
 
 	// Size.
-	if plan.Video.Encode {
-		if float64(outSize) >= float64(srcSize)*0.98 {
-			return fmt.Errorf("the result (%s) is not smaller than the source (%s)", humanBytes(outSize), humanBytes(srcSize))
-		}
-	} else if float64(outSize) > float64(srcSize)*1.05 {
-		return fmt.Errorf("the result (%s) is much larger than the source (%s)", humanBytes(outSize), humanBytes(srcSize))
+	if err := sizeCheck(outSize, srcSize, plan, p.Verify); err != nil {
+		return err
 	}
 
 	// Decode.
@@ -136,4 +132,41 @@ func humanBytes(n int64) string {
 		return fmt.Sprintf("%d B", n)
 	}
 	return fmt.Sprintf("%.1f %s", v, units[i])
+}
+
+// SizeError is a result that is not smaller than its source (or, for a copy, much larger).
+type SizeError struct {
+	Out, Src int64
+	msg      string
+}
+
+func (e *SizeError) Error() string { return e.msg }
+
+// Larger is how much bigger the result is than the source, in percent (negative when smaller).
+func (e *SizeError) Larger() float64 {
+	if e.Src <= 0 {
+		return 0
+	}
+	return (float64(e.Out)/float64(e.Src) - 1) * 100
+}
+
+// sizeCheck looks at the size of a result. A result that is not worth having is a SizeError,
+// unless the profile keeps larger results and this one is within its limit.
+func sizeCheck(out, src int64, plan Plan, v config.Verify) error {
+	var msg string
+	if plan.Video.Encode {
+		if float64(out) >= float64(src)*0.98 {
+			msg = fmt.Sprintf("the result (%s) is not smaller than the source (%s)", humanBytes(out), humanBytes(src))
+		}
+	} else if float64(out) > float64(src)*1.05 {
+		msg = fmt.Sprintf("the result (%s) is much larger than the source (%s)", humanBytes(out), humanBytes(src))
+	}
+	if msg == "" {
+		return nil
+	}
+	e := &SizeError{Out: out, Src: src, msg: msg}
+	if v.IfLarger == "keep" && (v.LargerLimit <= 0 || e.Larger() <= float64(v.LargerLimit)+1e-6) {
+		return nil
+	}
+	return e
 }

@@ -188,7 +188,7 @@ export interface Profile {
   audio: { tracks: AudioTrack[]; keepOthers: boolean; dropCommentary: boolean }
   subtitles: { mode: string; external: string }
   tidy: { fixTimestamps: boolean; dropChapters: boolean }
-  verify: { fullDecode: string }
+  verify: { fullDecode: string; ifLarger: string; largerLimit: number }
 }
 
 export interface Engine {
@@ -302,8 +302,8 @@ export interface ManualJob {
   progress: number
   stage: string
   plan: string[]
-  // What the running job is doing to each track.
-  steps: string[]
+  // What the running job's encode is doing, in one line.
+  headline: string
   audioRemoved: number
   subsRemoved: number
   // "manual" (picked by hand) or "auto" (a finished download the app noticed).

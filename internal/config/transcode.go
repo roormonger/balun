@@ -151,6 +151,12 @@ type Stereo struct {
 // Verify is how a finished file is checked.
 type Verify struct {
 	FullDecode string `json:"fullDecode"` // full | sample | off
+	// IfLarger is what happens when the result is not smaller than the source: fail the job (the
+	// original is imported when failures are let through), use the original (the job is skipped), or
+	// keep the result, up to LargerLimit percent larger than the source (0 is no limit); beyond that
+	// the original is used.
+	IfLarger    string `json:"ifLarger"` // fail | original | keep
+	LargerLimit int    `json:"largerLimit"`
 }
 
 // Profile is one transcode policy, linked to one download category. A job gets the
@@ -223,7 +229,7 @@ func DefaultProfile() Profile {
 		Layout: "stereo", Codec: "aac", BitrateK: 192, Title: "{language} Stereo (AAC)",
 		Default: true, UseExisting: true, Downmix: "dialogue_boost",
 	}}
-	p.Verify.FullDecode = "full"
+	p.Verify.FullDecode, p.Verify.IfLarger = "full", "fail"
 	return p
 }
 
@@ -283,6 +289,9 @@ func (p *Profile) Validate() error {
 	if p.Subtitles.External == "" {
 		p.Subtitles.External = "keep"
 	}
+	if p.Verify.IfLarger == "" {
+		p.Verify.IfLarger = "fail"
+	}
 	if p.Video.HDRMode == "" {
 		p.Video.HDRMode = "keep"
 	}
@@ -325,6 +334,10 @@ func (p *Profile) Validate() error {
 		return errors.New("the tone-mapping curve must be hable, mobius or reinhard")
 	case !oneOf(p.Subtitles.Mode, "keep", "text_only", "none"):
 		return errors.New("subtitles must be 'keep', 'text_only' or 'none'")
+	case !oneOf(p.Verify.IfLarger, "fail", "original", "keep"):
+		return errors.New("a result that is not smaller must be 'fail', 'original' or 'keep'")
+	case p.Verify.LargerLimit < 0 || p.Verify.LargerLimit > 1000:
+		return errors.New("the limit for a larger result must be between 0 and 1000 percent")
 	case !oneOf(p.Subtitles.External, "ignore", "keep", "embed"):
 		return errors.New("external subtitle files must be 'ignore', 'keep' or 'embed'")
 	case len(p.Audio.Tracks) == 0 && !p.Audio.KeepOthers:
