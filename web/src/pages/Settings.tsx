@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Chip, Input, Label, Modal, Spinner, TextField, toast } from '@heroui/react'
+import { Button, Card, Chip, Input, Label, Modal, Spinner, TextField, toast } from '@heroui/react'
 import { createContext, useContext, useEffect, useState, type FormEvent } from 'react'
 import { api, errMsg, type AuthStatus, type ClientsView, type SecretKeyStatus, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport, type RevealedSecrets } from '../api'
 import { Num, Pick } from '../components/Form'
@@ -143,7 +143,7 @@ function MapRows({
   const setRule = (i: number, patch: Partial<PathRule>) => onChange(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   return (
     <div className="flex flex-col gap-3">
-      {rules.length === 0 && <p className="text-sm text-muted">No rows: the paths {clientLabel} reports are used as they are.</p>}
+      {rules.length === 0 && <p className="text-xs text-muted">No rows: paths are used as {clientLabel} reports them.</p>}
       {rules.map((r, i) => (
         <div key={i} className="flex flex-wrap items-end gap-2">
           <TextField className="min-w-44 flex-1" value={r.client} onChange={(v) => setRule(i, { client: v })}>
@@ -191,10 +191,7 @@ function MappingSection({
   return (
     <div className="flex flex-col gap-3 border-t border-separator pt-5">
       <Heading>Folder mapping</Heading>
-      <p className="text-sm text-muted">
-        {clientLabel} and this app may mount the same folder at different paths. Each row says what {clientLabel} calls a folder and what
-        this app calls it.
-      </p>
+      <p className="text-xs text-muted">If {clientLabel} sees a folder under another path than this app does, map it.</p>
       <MapRows clientLabel={clientLabel} placeholder={placeholder} rules={rules} onChange={setRules} />
       <div className="flex flex-wrap gap-2">
         <Button
@@ -245,7 +242,7 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
     <Card>
       <Card.Header>
         <Card.Title>qBittorrent</Card.Title>
-        <Card.Description>Your real qBittorrent, for torrents. The URL must be reachable from this app (in Docker, use the container name).</Card.Description>
+        <Card.Description>Your real qBittorrent (torrents).</Card.Description>
       </Card.Header>
       <Card.Content className="flex flex-col gap-5">
         <div className="flex flex-col gap-3">
@@ -270,15 +267,15 @@ function QbitCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView
                 <Input variant="secondary" autoComplete="off" />
               </TextField>
               <TextField value={passF.value} onChange={passF.setValue} type={passF.type}>
-                <Label>Password {q.hasPassword && passF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+                <Label>Password {q.hasPassword && passF.hint && <span className="text-muted">(saved; blank keeps it)</span>}</Label>
                 <Input variant="secondary" autoComplete="new-password" />
               </TextField>
             </>
           ) : (
             <TextField value={keyF.value} onChange={keyF.setValue} type={keyF.type}>
-              <Label>API key {q.hasApiKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+              <Label>API key {q.hasApiKey && keyF.hint && <span className="text-muted">(saved; blank keeps it)</span>}</Label>
               <Input variant="secondary" autoComplete="new-password" />
-              <p className="text-xs text-muted">Make one in qBittorrent under Options &gt; Web UI.</p>
+              <p className="text-xs text-muted">Options &gt; Web UI in qBittorrent.</p>
             </TextField>
           )}
           <div className="flex gap-2">
@@ -328,9 +325,7 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
     <Card>
       <Card.Header>
         <Card.Title>SABnzbd</Card.Title>
-        <Card.Description>
-          Your real SABnzbd, for usenet. The API key is under Config &gt; General in SABnzbd. Leave this empty if you only use torrents.
-        </Card.Description>
+        <Card.Description>Your real SABnzbd (usenet). Leave empty if unused.</Card.Description>
       </Card.Header>
       <Card.Content className="flex flex-col gap-5">
         <div className="flex flex-col gap-3">
@@ -340,7 +335,7 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
             <Input variant="secondary" placeholder="http://sabnzbd:8080" />
           </TextField>
           <TextField value={keyF.value} onChange={keyF.setValue} type={keyF.type}>
-            <Label>API key {sb.hasKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+            <Label>API key {sb.hasKey && keyF.hint && <span className="text-muted">(saved; blank keeps it)</span>}</Label>
             <Input variant="secondary" autoComplete="new-password" />
           </TextField>
           <div className="flex gap-2">
@@ -388,14 +383,11 @@ function Addresses({ paths, port, hostName }: { paths: string[]; port: string; h
   const items = [...paths.map((p) => here + p), ...(port ? [`${window.location.protocol}//${hostName}:${port}`] : [])]
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <span>Address for HolyArrs (any one of these):</span>
+      <span>Address (any one):</span>
       {items.map((a) => (
         <Mono key={a}>{a}</Mono>
       ))}
-      <span className="text-muted">
-        In Docker, use this container's name instead of the host. The plain address and the dedicated port are the standard shape; if
-        HolyArrs does not accept an address with a path, use one of those.
-      </span>
+      <span className="text-xs text-muted">In Docker, use the container name as the host. If HolyArrs rejects a path, use the plain address.</span>
     </div>
   )
 }
@@ -411,10 +403,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
     <Card>
       <Card.Header>
         <Card.Title>HolyArrs</Card.Title>
-        <Card.Description>
-          Add a downloader in HolyArrs pointing at this app (qBittorrent for torrents, SABnzbd for usenet), using the category of one of your
-          profiles, and remove its direct connection to the real client.
-        </Card.Description>
+        <Card.Description>What HolyArrs's downloaders connect to.</Card.Description>
       </Card.Header>
       <Card.Content className="flex flex-col gap-5">
         <div className="flex flex-col gap-3">
@@ -427,19 +416,17 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
           <TextField value={passF.value} onChange={passF.setValue} type={passF.type}>
             <Label>
               Password for HolyArrs{' '}
-              {view.emulated.hasPassword && passF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}
+              {view.emulated.hasPassword && passF.hint && <span className="text-muted">(saved; blank keeps it)</span>}
             </Label>
             <Input variant="secondary" autoComplete="new-password" />
           </TextField>
           <TextField value={qkeyF.value} onChange={qkeyF.setValue}>
             <Label>
               API key for HolyArrs (optional){' '}
-              {view.emulated.hasApiKey && qkeyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}
+              {view.emulated.hasApiKey && qkeyF.hint && <span className="text-muted">(saved; blank keeps it)</span>}
             </Label>
             <Input variant="secondary" autoComplete="off" />
-            <p className="text-xs text-muted">
-              An alternative to the username and password, the way qBittorrent 5.2 and newer sign in. Fill in either, or both.
-            </p>
+            <p className="text-xs text-muted">Instead of, or as well as, the password.</p>
           </TextField>
           <div className="flex gap-2">
             <Button
@@ -461,7 +448,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             </Button>
           </div>
           {qkeyF.value && qkeyF.hint && (
-            <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards (unless you reveal keys).</p>
+            <p className="text-xs text-muted">Save, then copy it into HolyArrs.</p>
           )}
         </div>
 
@@ -469,7 +456,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
           <Heading>SABnzbd downloader</Heading>
           <Addresses paths={['/sab', '/sabnzbd']} port={view.front.sabPort} hostName={view.front.host} />
           <TextField value={keyF.value} onChange={keyF.setValue}>
-            <Label>API key for HolyArrs {view.emulatedSab.hasKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+            <Label>API key for HolyArrs {view.emulatedSab.hasKey && keyF.hint && <span className="text-muted">(saved; blank keeps it)</span>}</Label>
             <Input variant="secondary" autoComplete="off" />
           </TextField>
           <div className="flex gap-2">
@@ -491,11 +478,9 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             </Button>
           </div>
           {keyF.value && keyF.hint && (
-            <p className="text-sm text-muted">Press Save, then copy this key into HolyArrs: it is not shown again afterwards (unless you reveal keys).</p>
+            <p className="text-xs text-muted">Save, then copy it into HolyArrs.</p>
           )}
         </div>
-
-        <HolyArrsApiSection />
       </Card.Content>
     </Card>
   )
@@ -503,6 +488,20 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
 
 // This app's own read-only access to the HolyArrs API. Optional: it lets the app check the
 // HolyArrs setup and explain what happened to an import.
+function HolyArrsApiCard() {
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>HolyArrs API</Card.Title>
+        <Card.Description>Optional, read-only. Make a key with the read scope.</Card.Description>
+      </Card.Header>
+      <Card.Content>
+        <HolyArrsApiSection />
+      </Card.Content>
+    </Card>
+  )
+}
+
 function HolyArrsApiSection() {
   const { data, error, setData } = usePoll<HolyArrsView>('/holyarrs')
   if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
@@ -543,19 +542,14 @@ function HolyArrsApiForm({ view, onView }: { view: HolyArrsView; onView: (v: Hol
   }
 
   return (
-    <div className="flex flex-col gap-3 border-t border-separator pt-5">
-      <Heading>HolyArrs API (optional)</Heading>
-      <p className="text-sm text-muted">
-        Lets this app read what HolyArrs knows (its downloads, imports and settings), to check your setup and explain what happened to an
-        import. It only reads. In HolyArrs, make a key under Settings &gt; API with the <strong>read</strong> scope.
-      </p>
+    <div className="flex flex-col gap-3">
       <TextField value={url} onChange={setUrl}>
-        <Label>HolyArrs address</Label>
+        <Label>Address</Label>
         <Input variant="secondary" placeholder="http://192.168.1.10:6262" />
-        <p className="text-xs text-muted">If HolyArrs runs under a URL base, add it: http://host:6262/holyarrs</p>
+        <p className="text-xs text-muted">Add its URL base if it has one: http://host:6262/holyarrs</p>
       </TextField>
       <TextField value={keyF.value} onChange={keyF.setValue} type={keyF.type}>
-        <Label>API key {view.hasKey && keyF.hint && <span className="text-muted">(saved; leave blank to keep it)</span>}</Label>
+        <Label>API key {view.hasKey && keyF.hint && <span className="text-muted">(saved; blank keeps it)</span>}</Label>
         <Input variant="secondary" autoComplete="new-password" />
       </TextField>
       <div className="flex flex-wrap gap-2">
@@ -630,9 +624,9 @@ function SecurityCard({ onAuthChange }: { onAuthChange: () => void }) {
         <Card.Description>
           {has
             ? data.source === 'env'
-              ? 'The GUI is protected by the GUI_PASSWORD environment variable. Change or remove it there.'
-              : 'The GUI is protected by a password. It is stored as a salted hash, never as typed.'
-            : 'The GUI has no password: anyone who can reach this port can change settings and replace files. Set one.'}
+              ? 'Password set by GUI_PASSWORD (change it there).'
+              : 'The GUI is password protected.'
+            : 'No password: anyone who can reach this port can change settings.'}
         </Card.Description>
       </Card.Header>
       <Card.Content className="flex flex-col gap-4">
@@ -673,7 +667,7 @@ function SecurityCard({ onAuthChange }: { onAuthChange: () => void }) {
                 </Button>
               )}
             </div>
-            {has && <p className="text-xs text-muted">Changing the password signs out every other browser. Forgot it? Set GUI_PASSWORD in the environment and restart.</p>}
+            {has && <p className="text-xs text-muted">Forgot it? Set GUI_PASSWORD and restart.</p>}
           </>
         )}
         <EncryptionKeySection />
@@ -720,19 +714,12 @@ function EncryptionKeySection() {
   return (
     <div className="flex flex-col gap-3 border-t border-separator pt-5">
       <Heading>Encryption key</Heading>
-      {data.source === '' && <p className="text-sm text-danger">Saved passwords and API keys are not encrypted: there is no encryption key.</p>}
-      {data.source === 'env' && (
-        <p className="text-sm text-muted">
-          Saved passwords and API keys are encrypted in the database with the key from the SECRET_KEY environment variable. Keep that value
-          in your secrets: without it they cannot be read.
-        </p>
-      )}
+      {data.source === '' && <p className="text-xs text-danger">Saved credentials are not encrypted (no key).</p>}
+      {data.source === 'env' && <p className="text-xs text-muted">Encrypted with SECRET_KEY. Keep that value safe.</p>}
       {data.source === 'file' && (
         <>
-          <p className="text-sm text-muted">
-            SECRET_KEY is not set, so a random key was generated and saved in <Mono>{data.keyFile ?? 'secret.key'}</Mono>. That keeps saved
-            passwords and API keys out of sight in a copy of the database alone. To keep the key outside the data folder too, put it in a
-            SECRET_KEY environment variable (a secret or a .env file), restart, and the key file is no longer needed.
+          <p className="text-xs text-muted">
+            Key file: <Mono>{data.keyFile ?? 'secret.key'}</Mono>. Put the key in SECRET_KEY to keep it outside the data folder.
           </p>
           {line ? (
             <div className="flex flex-col gap-2">
@@ -745,7 +732,7 @@ function EncryptionKeySection() {
                   Hide
                 </Button>
               </div>
-              <p className="text-xs text-muted">Anyone with this key and a copy of the database can read the saved credentials. Do not paste it anywhere public.</p>
+              <p className="text-xs text-muted">With this key, a copy of the database can be read. Keep it private.</p>
             </div>
           ) : data.canReveal ? (
             <div className="flex flex-wrap items-end gap-2">
@@ -759,8 +746,7 @@ function EncryptionKeySection() {
             </div>
           ) : (
             <p className="text-xs text-muted">
-              Set a GUI password above to be able to show the key here, or read the file on the host, for example{' '}
-              <Mono>{`docker exec <container> cat ${data.keyFile ?? '/data/secret.key'}`}</Mono>.
+              Set a GUI password to show it here, or read the file: <Mono>{`docker exec <container> cat ${data.keyFile ?? '/data/secret.key'}`}</Mono>
             </p>
           )}
         </>
@@ -798,15 +784,12 @@ function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSett
     <Card>
       <Card.Header>
         <Card.Title>Logs</Card.Title>
-        <Card.Description>
-          Every job keeps a processing log. Old logs are deleted automatically, oldest first. A job still waiting or running always keeps its
-          log, and a limit of 0 turns that rule off.
-        </Card.Description>
+        <Card.Description>Old job logs are deleted automatically, oldest first.</Card.Description>
       </Card.Header>
       <Card.Content className="flex flex-col gap-5">
         <Num
           label="Job logs to keep"
-          hint="The logs of this many newest jobs are kept; older ones are deleted, oldest first. Default 500. 0 means no limit."
+          hint="Newest N jobs. Default 500; 0 = no limit."
           min={0}
           max={100000}
           value={items}
@@ -814,7 +797,7 @@ function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSett
         />
         <Num
           label="Delete logs older than (days)"
-          hint="Counted from a job's last activity. 0 means never."
+          hint="From last activity. 0 = never."
           min={0}
           max={3650}
           value={days}
@@ -838,9 +821,8 @@ function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSett
             Reset to defaults
           </Button>
         </div>
-        <p className="text-sm text-muted">
-          Stored now: {view.stats.jobs} job log{view.stats.jobs === 1 ? '' : 's'} ({view.stats.lines} lines). The request log of what HolyArrs
-          calls keeps its newest 2000 requests on its own.
+        <p className="text-xs text-muted">
+          Stored: {view.stats.jobs} job log{view.stats.jobs === 1 ? '' : 's'} ({view.stats.lines} lines).
         </p>
       </Card.Content>
     </Card>
@@ -864,52 +846,37 @@ function SettingsForm({
   return (
     <RevealContext.Provider value={revealed}>
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">Settings</h1>
-          <p className="text-sm text-muted">
-            Connect qBittorrent for torrents, SABnzbd for usenet, or both. HolyArrs connects to this app instead of to them.
-          </p>
-        </div>
-        {view.setupDone ? (
-          <Alert status="success" className="max-w-md">
-            <Alert.Indicator />
-            <Alert.Content>
-              <Alert.Title>Setup complete</Alert.Title>
-              <Alert.Description>The front doors are passing requests through.</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        ) : (
-          <Alert status="warning" className="max-w-md">
-            <Alert.Indicator />
-            <Alert.Content>
-              <Alert.Title>Setup incomplete</Alert.Title>
-              <Alert.Description>Connect a download client, add a profile and set the credentials HolyArrs will use for it.</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        )}
-      </div>
-
       <div className="flex flex-wrap items-center gap-3">
-        {revealed ? (
-          <>
-            <Button variant="secondary" onPress={() => setRevealed(null)}>
-              Hide keys
-            </Button>
-            <span className="text-sm text-warning">Keys and passwords are shown until you leave this page.</span>
-          </>
-        ) : authRequired ? (
-          <Button variant="secondary" onPress={() => setAsking(true)}>
-            Reveal keys
-          </Button>
+        <h1 className="text-xl font-semibold">Settings</h1>
+        {view.setupDone ? (
+          <Chip color="success">Setup complete</Chip>
         ) : (
           <>
-            <Button variant="secondary" isDisabled>
+            <Chip color="warning">Setup incomplete</Chip>
+            <span className="text-xs text-muted">Connect a client, add a profile, set the HolyArrs credentials.</span>
+          </>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          {revealed ? (
+            <>
+              <span className="text-xs text-warning">Shown until you leave this page.</span>
+              <Button variant="secondary" onPress={() => setRevealed(null)}>
+                Hide keys
+              </Button>
+            </>
+          ) : authRequired ? (
+            <Button variant="secondary" onPress={() => setAsking(true)}>
               Reveal keys
             </Button>
-            <span className="text-sm text-muted">Set a GUI password (Security, below) first: keys are only shown to a signed-in user who confirms it.</span>
-          </>
-        )}
+          ) : (
+            <>
+              <span className="text-xs text-muted">Set a GUI password first.</span>
+              <Button variant="secondary" isDisabled>
+                Reveal keys
+              </Button>
+            </>
+          )}
+        </div>
       </div>
       <RevealDialog
         isOpen={asking}
@@ -920,15 +887,14 @@ function SettingsForm({
         }}
       />
 
-      {/* Two columns on a normal wide screen, all four in a row on an ultrawide one. */}
-      <div className="grid grid-cols-1 items-start gap-5 xl:max-ultra:grid-cols-2 ultra:grid-cols-4">
+      {/* As many columns as fit (each at least 24rem wide), so a wide screen shows several across and a narrow one stacks. */}
+      <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
         <QbitCard view={view} onView={onView} />
         <SabCard view={view} onView={onView} />
         <HolyArrsCard view={view} onView={onView} />
-        <div className="flex flex-col gap-5">
-          <LogsCard />
-          <SecurityCard onAuthChange={onAuthChange} />
-        </div>
+        <HolyArrsApiCard />
+        <LogsCard />
+        <SecurityCard onAuthChange={onAuthChange} />
       </div>
     </div>
     </RevealContext.Provider>

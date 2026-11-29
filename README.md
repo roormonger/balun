@@ -110,7 +110,7 @@ Each manual job keeps a processing log (probe result, plan, the exact ffmpeg com
 
 ## Settings page and screen size
 
-The Settings page holds the qBittorrent and SABnzbd connections (each with its own folder mapping), what HolyArrs connects to, and the log retention rules (keep the logs of the newest N jobs, default 500; delete logs older than N days). The whole GUI is fluid: it uses the full width of the window, and the Settings cards go from one column to two and, on an ultrawide screen (2400 px and wider), four across.
+The Settings page holds the qBittorrent and SABnzbd connections (each with its own folder mapping), what HolyArrs connects to, and the log retention rules (keep the logs of the newest N jobs, default 500; delete logs older than N days). The whole GUI is fluid: it uses the full width of the window, and the Settings cards (qBittorrent, SABnzbd, HolyArrs, HolyArrs API, Logs, Security) flow into as many columns as fit, each at least 24rem wide: six across on an ultrawide screen, four on a 1920 px one, two on a small laptop and one on a phone.
 
 ### HolyArrs API (optional)
 
