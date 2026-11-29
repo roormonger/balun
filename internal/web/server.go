@@ -26,6 +26,7 @@ import (
 	sabfront "balun/internal/front/sab"
 	"balun/internal/holyarrs"
 	"balun/internal/manual"
+	"balun/internal/report"
 	"balun/internal/store"
 )
 
@@ -42,6 +43,7 @@ type Server struct {
 	static   fs.FS
 	tools    *ffmpeg.Tools
 	manual   *manual.Manager
+	rep      *report.Reporter
 	auth     *auth.Service
 }
 
@@ -54,6 +56,7 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 	}
 	s := &Server{cfg: cfg, st: st, prov: prov, sabProv: sabProv, static: sub, tools: ffmpeg.FromEnv()}
 	s.manual = manual.New(cfg, st, s.tools)
+	s.rep = report.New(cfg, st, s.manual)
 	if s.auth, err = auth.New(st, os.Getenv("GUI_PASSWORD")); err != nil {
 		return nil, err
 	}
@@ -62,6 +65,10 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 	}
 	return s, nil
 }
+
+// Reporter decides what the emulated download clients tell the connected apps about a download. The
+// emulated clients and the Dashboard share it, so the Dashboard shows what the apps were told.
+func (s *Server) Reporter() *report.Reporter { return s.rep }
 
 // Handler returns the GUI's http.Handler.
 func (s *Server) Handler() http.Handler {
@@ -216,6 +223,31 @@ type job struct {
 	DLSpeed    int64   `json:"dlspeed"`
 	Profile    string  `json:"profile"`
 	ProfileID  string  `json:"profileId"`
+	// What the connected apps are told: a progress (null when it is the real one, passed through)
+	// and, in a few words, why.
+	Reported      *float64 `json:"reported"`
+	ReportedState string   `json:"reportedState"` // passthrough | downloading | transcoding | ready | failed | removed
+}
+
+// reported fills in what the connected apps are told about a download.
+func (s *Server) reported(j *job, done bool) {
+	j.ReportedState = "passthrough"
+	d := s.rep.Decide(j.Client, j.ClientID, j.ID, j.Category, j.Progress, done)
+	set := func(state string, p float64) {
+		j.ReportedState, j.Reported = state, &p
+	}
+	switch d.Mode {
+	case report.Downloading:
+		set("downloading", d.Progress)
+	case report.Processing:
+		set("transcoding", d.Progress)
+	case report.Published:
+		set("ready", 1)
+	case report.Failed:
+		j.ReportedState = "failed"
+	case report.Hide:
+		j.ReportedState = "removed"
+	}
 }
 
 // jobs lists only the downloads in a category that has a profile: those are the ones
@@ -246,8 +278,10 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 					errs = append(errs, nc.Name+": "+err.Error())
 				}
 				for _, t := range ts {
-					out.Jobs = append(out.Jobs, job{Client: "qbit", ClientID: nc.ID, ClientName: nc.Name, ID: t.Hash, Name: t.Name, Category: t.Category, State: t.State,
-						Progress: t.Progress, Size: t.Size, DLSpeed: t.DLSpeed, Profile: p.Name, ProfileID: p.ID})
+					j := job{Client: "qbit", ClientID: nc.ID, ClientName: nc.Name, ID: t.Hash, Name: t.Name, Category: t.Category, State: t.State,
+						Progress: t.Progress, Size: t.Size, DLSpeed: t.DLSpeed, Profile: p.Name, ProfileID: p.ID}
+					s.reported(&j, report.QbitDone(t.State, t.Progress))
+					out.Jobs = append(out.Jobs, j)
 				}
 			}
 		}
@@ -257,9 +291,11 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					errs = append(errs, nc.Name+": "+err.Error())
 				}
-				for _, j := range js {
-					out.Jobs = append(out.Jobs, job{Client: "sab", ClientID: nc.ID, ClientName: nc.Name, ID: j.ID, Name: j.Name, Category: j.Category, State: j.State,
-						Progress: j.Progress, Size: j.Size, Profile: p.Name, ProfileID: p.ID})
+				for _, sj := range js {
+					j := job{Client: "sab", ClientID: nc.ID, ClientName: nc.Name, ID: sj.ID, Name: sj.Name, Category: sj.Category, State: sj.State,
+						Progress: sj.Progress, Size: sj.Size, Profile: p.Name, ProfileID: p.ID}
+					s.reported(&j, sj.Done && sj.Storage != "")
+					out.Jobs = append(out.Jobs, j)
 				}
 			}
 		}

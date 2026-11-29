@@ -17,7 +17,6 @@ import (
 	"balun/internal/config"
 	front "balun/internal/front/qbit"
 	sabfront "balun/internal/front/sab"
-	"balun/internal/report"
 	"balun/internal/secrets"
 	"balun/internal/store"
 	"balun/internal/watch"
@@ -89,9 +88,8 @@ func main() {
 	qbitDoor := front.New(cfg, prov, st)
 	sabDoor := sabfront.New(cfg, sabProv, st)
 	// What the doors tell the connected apps about a download includes its transcode.
-	reporter := report.New(cfg, st, gui.Manager())
-	qbitDoor.SetReporter(reporter)
-	sabDoor.SetReporter(reporter)
+	qbitDoor.SetReporter(gui.Reporter())
+	sabDoor.SetReporter(gui.Reporter())
 	// Two ports: the GUI, and the backend port where both emulated clients answer (qBittorrent
 	// under /api/v2, SABnzbd at /api), so the connected apps are given http://host:8081 for either.
 	servers := []*http.Server{

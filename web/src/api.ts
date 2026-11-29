@@ -14,6 +14,9 @@ export interface Job {
   dlspeed: number
   profile: string
   profileId: string
+  // What Sonarr and Radarr are told: a progress (null when they get the real one) and why.
+  reported: number | null
+  reportedState: 'passthrough' | 'downloading' | 'transcoding' | 'ready' | 'failed' | 'removed'
 }
 
 export interface JobsResponse {

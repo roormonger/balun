@@ -56,6 +56,15 @@ function StatCards() {
   )
 }
 
+const reportedText: Record<string, string> = {
+  passthrough: 'Same as the real one',
+  downloading: 'Downloading',
+  transcoding: 'Waiting for or running the transcode',
+  ready: 'Complete: the transcoded files are ready to import',
+  failed: 'Held: the transcode failed',
+  removed: 'Removed by the app',
+}
+
 // The downloads of the profiles' categories, as the download clients report them.
 function DownloadJobs() {
   const { data, error } = usePoll<JobsResponse>('/jobs', 3000)
@@ -81,13 +90,14 @@ function DownloadJobs() {
       {data.error && <ErrorAlert text={`Could not read a download client: ${data.error}`} />}
       <Table>
         <Table.ScrollContainer>
-          <Table.Content aria-label="Downloads" className="min-w-[800px]">
+          <Table.Content aria-label="Downloads" className="min-w-[1000px]">
             <Table.Header>
               <Table.Column isRowHeader>Name</Table.Column>
               <Table.Column>Client</Table.Column>
               <Table.Column>Profile</Table.Column>
               <Table.Column>State</Table.Column>
-              <Table.Column>Progress</Table.Column>
+              <Table.Column>Real progress</Table.Column>
+              <Table.Column>Reported to Sonarr / Radarr</Table.Column>
               <Table.Column>Size</Table.Column>
             </Table.Header>
             <Table.Body renderEmptyState={() => <span className="text-muted">No downloads right now.</span>}>
@@ -104,6 +114,21 @@ function DownloadJobs() {
                         <ProgressBar.Fill />
                       </ProgressBar.Track>
                     </ProgressBar>
+                  </Table.Cell>
+                  <Table.Cell>
+                    {t.reported !== null ? (
+                      <div className="flex flex-col gap-1">
+                        <ProgressBar aria-label={`${t.name} reported progress`} className="w-36" size="sm" value={t.reported * 100}>
+                          <ProgressBar.Output />
+                          <ProgressBar.Track>
+                            <ProgressBar.Fill />
+                          </ProgressBar.Track>
+                        </ProgressBar>
+                        <span className="text-xs text-muted">{reportedText[t.reportedState]}</span>
+                      </div>
+                    ) : (
+                      <span className="text-sm text-muted">{reportedText[t.reportedState]}</span>
+                    )}
                   </Table.Cell>
                   <Table.Cell>{formatBytes(t.size)}</Table.Cell>
                 </Table.Row>
