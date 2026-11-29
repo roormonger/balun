@@ -19,32 +19,54 @@ type Options struct {
 	HWDecode bool   // try CUDA decoding first (nvenc only)
 }
 
-// downmixFilter returns the audio filter that folds a multichannel layout down to stereo
-// with the dialogue (centre) channel lifted, or "" when the layout is unknown and the
-// plain `-ac 2` downmix should be used. UNVERIFIED: tune by ear.
-func downmixFilter(layout, mode string, normalize bool) string {
-	// loudnorm resamples to 192 kHz internally, so bring it back down afterwards.
-	const loud = ",loudnorm=I=-16:LRA=11:TP=-1.5,aresample=48000"
-	if mode != "dialogue_boost" {
-		if normalize {
-			return "aformat=channel_layouts=stereo" + loud
-		}
-		return ""
-	}
-	norm := ",dynaudnorm=f=150:g=15"
-	if normalize {
-		norm = loud
-	}
+// stereoFold returns the filter that folds a surround layout down to stereo with the
+// dialogue (centre) channel lifted, or "" when the layout is unknown. UNVERIFIED: tune by ear.
+func stereoFold(layout string) string {
 	l := strings.ToLower(layout)
 	switch {
 	case strings.HasPrefix(l, "5.1(side)"):
-		return "pan=stereo|FL=0.5*FC+0.707*FL+0.707*SL+0.5*LFE|FR=0.5*FC+0.707*FR+0.707*SR+0.5*LFE" + norm
+		return "pan=stereo|FL=0.5*FC+0.707*FL+0.707*SL+0.5*LFE|FR=0.5*FC+0.707*FR+0.707*SR+0.5*LFE"
 	case strings.HasPrefix(l, "5.1"):
-		return "pan=stereo|FL=0.5*FC+0.707*FL+0.707*BL+0.5*LFE|FR=0.5*FC+0.707*FR+0.707*BR+0.5*LFE" + norm
+		return "pan=stereo|FL=0.5*FC+0.707*FL+0.707*BL+0.5*LFE|FR=0.5*FC+0.707*FR+0.707*BR+0.5*LFE"
 	case strings.HasPrefix(l, "7.1"):
-		return "pan=stereo|FL=0.5*FC+0.707*FL+0.5*BL+0.5*SL+0.5*LFE|FR=0.5*FC+0.707*FR+0.5*BR+0.5*SR+0.5*LFE" + norm
+		return "pan=stereo|FL=0.5*FC+0.707*FL+0.5*BL+0.5*SL+0.5*LFE|FR=0.5*FC+0.707*FR+0.5*BR+0.5*SR+0.5*LFE"
 	}
 	return ""
+}
+
+// audioFilter returns the -filter:a chain for an encoded audio track: bring the source to
+// the wanted layout (folding down when it has more channels), then optionally even out
+// the loudness. aformat also turns variants like 5.1(side) into the plain layout every
+// encoder accepts.
+func audioFilter(au AudioOut) string {
+	// loudnorm resamples to 192 kHz internally, so bring it back down afterwards.
+	const loud = "loudnorm=I=-16:LRA=11:TP=-1.5,aresample=48000"
+	var f []string
+	boost := false
+	if au.OutLayout == "stereo" && au.Channels > 2 && au.Downmix == "dialogue_boost" {
+		if fold := stereoFold(au.Layout); fold != "" {
+			f = append(f, fold)
+			boost = true
+		}
+	}
+	if !boost {
+		f = append(f, "aformat=channel_layouts="+au.OutLayout)
+	}
+	switch {
+	case au.Normalize:
+		f = append(f, loud)
+	case boost:
+		f = append(f, "dynaudnorm=f=150:g=15")
+	}
+	return strings.Join(f, ",")
+}
+
+// audioEncoder is ffmpeg's name for an output codec.
+func audioEncoder(codec string) string {
+	if codec == "opus" {
+		return "libopus"
+	}
+	return codec
 }
 
 // BuildArgs returns the ffmpeg arguments that write plan's output file. Streams are
@@ -106,13 +128,9 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 	// Audio.
 	for i, au := range plan.Audio {
 		idx := strconv.Itoa(i)
-		if au.Mode == "stereo_aac" {
-			a = append(a, "-c:a:"+idx, "aac", "-b:a:"+idx, strconv.Itoa(p.Stereo.BitrateK)+"k")
-			if f := downmixFilter(au.Layout, p.Stereo.Downmix, p.Stereo.Normalize); f != "" {
-				a = append(a, "-filter:a:"+idx, f)
-			} else {
-				a = append(a, "-ac:a:"+idx, "2")
-			}
+		if au.Mode == AudioEncode {
+			a = append(a, "-c:a:"+idx, audioEncoder(au.OutCodec), "-b:a:"+idx, strconv.Itoa(au.BitrateK)+"k",
+				"-filter:a:"+idx, audioFilter(au))
 			if au.Title != "" {
 				a = append(a, "-metadata:s:a:"+idx, "title="+au.Title)
 			}

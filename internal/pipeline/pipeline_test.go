@@ -61,8 +61,9 @@ func TestPlanSDRWithStereoTrack(t *testing.T) {
 	if pl.Skip || !pl.Video.Encode || pl.Video.Profile != "main" || pl.Video.PixFmt != "yuv420p" || pl.Video.HDR {
 		t.Fatalf("video: %+v", pl.Video)
 	}
-	// French is dropped; the new stereo track comes first, from the lossless 8-channel track, and is the default
-	if len(pl.Audio) != 3 || pl.Audio[0].Mode != "stereo_aac" || pl.Audio[0].SrcIndex != 1 || !pl.Audio[0].Default {
+	// French is dropped; the new stereo track comes first, from the nearest higher track (the 6-channel
+	// one, not the 8-channel one), and is the default
+	if len(pl.Audio) != 3 || pl.Audio[0].Mode != "encode" || pl.Audio[0].SrcIndex != 2 || !pl.Audio[0].Default {
 		t.Fatalf("audio: %+v", pl.Audio)
 	}
 	if pl.Audio[1].Default || pl.Audio[2].Default || pl.Audio[1].Mode != "copy" {
@@ -78,45 +79,85 @@ func TestPlanSDRWithStereoTrack(t *testing.T) {
 
 func TestPlanStereoRules(t *testing.T) {
 	p := profile()
-	// an English stereo track already exists: nothing is added
+	// an English stereo track already exists: it is used as it is, nothing is encoded
 	pl := MakePlan(info(h264, audio("ac3", "eng", 6, "5.1"), audio("aac", "eng", 2, "stereo")), p)
-	if len(pl.Audio) != 2 || pl.Audio[0].Mode != "copy" {
+	if len(pl.Audio) != 2 || pl.Audio[0].Mode != "copy" || pl.Audio[0].Channels != 2 || !pl.Audio[0].Default {
 		t.Fatalf("existing stereo: %+v", pl.Audio)
 	}
-	// ...unless the profile says to add it anyway
-	p2 := p
-	p2.Stereo.SkipIfEnglishExist = false
-	if pl = MakePlan(info(h264, audio("ac3", "eng", 6, "5.1"), audio("aac", "eng", 2, "stereo")), p2); len(pl.Audio) != 3 {
+	// ...unless the entry says to encode it again
+	p2 := profile()
+	p2.Audio.Tracks[0].UseExisting = false
+	if pl = MakePlan(info(h264, audio("ac3", "eng", 6, "5.1"), audio("aac", "eng", 2, "stereo")), p2); len(pl.Audio) != 2 || pl.Audio[0].Mode != "encode" || pl.Audio[0].Channels != 2 {
 		t.Fatalf("forced stereo: %+v", pl.Audio)
 	}
-	// disabled
-	p3 := p
-	p3.Stereo.Enabled = false
+	// no entries: the original tracks only
+	p3 := profile()
+	p3.Audio.Tracks = []config.AudioTrack{}
 	if pl = MakePlan(info(h264, audio("ac3", "eng", 6, "5.1")), p3); len(pl.Audio) != 1 || pl.Audio[0].Mode != "copy" {
-		t.Fatalf("disabled: %+v", pl.Audio)
+		t.Fatalf("no entries: %+v", pl.Audio)
 	}
-	// not first, but still the default
-	p4 := p
-	p4.Stereo.PlaceFirst = false
-	pl = MakePlan(info(h264, audio("ac3", "eng", 6, "5.1")), p4)
-	if len(pl.Audio) != 2 || pl.Audio[1].Mode != "stereo_aac" || !pl.Audio[1].Default || pl.Audio[0].Default {
-		t.Fatalf("stereo last but default: %+v", pl.Audio)
-	}
-	// untagged tracks count as English when no tagged English multichannel track exists
+	// untagged tracks are used when nothing tagged is left
 	pl = MakePlan(info(h264, audio("dts", "", 6, "5.1")), p)
-	if len(pl.Audio) != 2 || pl.Audio[0].Mode != "stereo_aac" {
+	if len(pl.Audio) != 2 || pl.Audio[0].Mode != "encode" {
 		t.Fatalf("untagged: %+v", pl.Audio)
 	}
-	// a foreign film with no wanted language keeps everything and gets no English stereo track
+	// a foreign film with no wanted language keeps everything and gets its own stereo track
 	pl = MakePlan(info(h264, audio("ac3", "jpn", 6, "5.1")), p)
-	if len(pl.Audio) != 1 || pl.Audio[0].Lang != "jpn" || pl.Audio[0].Mode != "copy" {
+	if len(pl.Audio) != 2 || pl.Audio[0].Lang != "jpn" || pl.Audio[0].Mode != "encode" || pl.Audio[1].Mode != "copy" {
 		t.Fatalf("foreign: %+v", pl.Audio)
+	}
+	if pl.Audio[0].Title != "Japanese Stereo (AAC)" {
+		t.Fatalf("title: %q", pl.Audio[0].Title)
 	}
 	// ...but with keep-all off, there is no audio kept
 	p5 := p
 	p5.Languages.KeepAllIfNoMatch = false
 	if pl = MakePlan(info(h264, audio("ac3", "jpn", 6, "5.1")), p5); len(pl.Audio) != 0 {
 		t.Fatalf("no match, no keep-all: %+v", pl.Audio)
+	}
+}
+
+func TestPlanAudioTrackList(t *testing.T) {
+	p := profile()
+	p.Audio.KeepOthers = false
+	p.Audio.Tracks = []config.AudioTrack{
+		{Layout: "7.1", Codec: "aac", UseExisting: true, Downmix: "plain"},
+		{Layout: "5.1", Codec: "ac3", UseExisting: true, Downmix: "plain", Default: true},
+		{Layout: "stereo", Codec: "aac", UseExisting: true, Downmix: "dialogue_boost"},
+	}
+	// 5.1 and stereo only: no 7.1 is made up; 5.1 is used as it is; stereo is built from 5.1
+	pl := MakePlan(info(h264, audio("eac3", "eng", 6, "5.1")), p)
+	if len(pl.Audio) != 2 || pl.Audio[0].Mode != "copy" || pl.Audio[0].Channels != 6 || !pl.Audio[0].Default ||
+		pl.Audio[1].Mode != "encode" || pl.Audio[1].OutChannels != 2 || pl.Audio[1].SrcIndex != 1 {
+		t.Fatalf("5.1 source: %+v", pl.Audio)
+	}
+	if len(pl.Notes) != 1 || !strings.Contains(pl.Notes[0], "7.1") {
+		t.Errorf("notes: %v", pl.Notes)
+	}
+	// 7.1 source: 7.1 as it is, 5.1 built from it (re-encoded to AC3), stereo built from the 5.1... no, from the nearest higher: the 7.1
+	pl = MakePlan(info(h264, audio("truehd", "eng", 8, "7.1")), p)
+	if len(pl.Audio) != 3 || pl.Audio[0].Mode != "copy" || pl.Audio[1].Mode != "encode" || pl.Audio[1].OutCodec != "ac3" ||
+		pl.Audio[1].BitrateK != 448 || pl.Audio[2].OutChannels != 2 {
+		t.Fatalf("7.1 source: %+v", pl.Audio)
+	}
+	if pl.Audio[0].Default || !pl.Audio[1].Default || pl.Audio[2].Default {
+		t.Errorf("default is the 5.1 entry: %+v", pl.Audio)
+	}
+	// stereo only: nothing can be built upwards, the stereo track is used as it is
+	pl = MakePlan(info(h264, audio("aac", "eng", 2, "stereo")), p)
+	if len(pl.Audio) != 1 || pl.Audio[0].Mode != "copy" || len(pl.Notes) != 2 {
+		t.Fatalf("stereo source: %+v %v", pl.Audio, pl.Notes)
+	}
+	// a 5.1 entry with a 7.1 and a 6.1 source takes the nearest higher one
+	pl = MakePlan(info(h264, audio("truehd", "eng", 8, "7.1"), audio("dts", "eng", 7, "6.1")), p)
+	if pl.Audio[1].SrcIndex != 2 {
+		t.Errorf("nearest higher for 5.1 should be the 7-channel track: %+v", pl.Audio)
+	}
+	// two languages each get the set, grouped by language in the profile's order
+	p.Languages.Keep = []string{"eng", "fre"}
+	pl = MakePlan(info(h264, audio("ac3", "fre", 6, "5.1"), audio("ac3", "eng", 6, "5.1")), p)
+	if len(pl.Audio) != 4 || pl.Audio[0].Lang != "eng" || pl.Audio[2].Lang != "fre" || pl.Audio[1].Title != "English Stereo (AAC)" {
+		t.Fatalf("two languages: %+v", pl.Audio)
 	}
 }
 
@@ -208,10 +249,20 @@ func TestBuildArgs(t *testing.T) {
 	if c := strings.Join(BuildArgs("in.mp4", "out.mkv", cp, p, Options{Encoder: EncoderNVENC, HWDecode: true}), " "); !strings.Contains(c, "-c:v copy") || strings.Contains(c, "cuda") {
 		t.Errorf("copy: %s", c)
 	}
-	// unknown layouts and the plain mode fall back to -ac 2
-	p.Stereo.Downmix = "plain"
-	if pa := strings.Join(BuildArgs("in.mp4", "out.mkv", pl, p, Options{Encoder: EncoderNVENC}), " "); !strings.Contains(pa, "-ac:a:0 2") || strings.Contains(pa, "pan=") {
+	// the plain mode lets ffmpeg fold the channels down
+	p.Audio.Tracks[0].Downmix = "plain"
+	pl = MakePlan(in, p)
+	if pa := strings.Join(BuildArgs("in.mp4", "out.mkv", pl, p, Options{Encoder: EncoderNVENC}), " "); !strings.Contains(pa, "-filter:a:0 aformat=channel_layouts=stereo") || strings.Contains(pa, "pan=") {
 		t.Errorf("plain: %s", pa)
+	}
+	// a 7.1 source built into 5.1 AC3 and Opus with loudness normalisation
+	p.Audio.Tracks = []config.AudioTrack{{Layout: "5.1", Codec: "ac3", Normalize: true, Downmix: "plain"}, {Layout: "stereo", Codec: "opus", Downmix: "plain"}}
+	pl = MakePlan(info(h264, audio("truehd", "eng", 8, "7.1")), p)
+	pa := strings.Join(BuildArgs("in.mp4", "out.mkv", pl, p, Options{Encoder: EncoderNVENC}), " ")
+	for _, want := range []string{"-c:a:0 ac3 -b:a:0 448k -filter:a:0 aformat=channel_layouts=5.1,loudnorm=I=-16", "-c:a:1 libopus -b:a:1 128k -filter:a:1 aformat=channel_layouts=stereo"} {
+		if !strings.Contains(pa, want) {
+			t.Errorf("missing %q in %s", want, pa)
+		}
 	}
 }
 

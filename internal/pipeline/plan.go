@@ -5,7 +5,6 @@ package pipeline
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"holytranscode/internal/config"
@@ -59,7 +58,7 @@ type VideoPlan struct {
 // AudioOut is one audio stream of the output, in output order.
 type AudioOut struct {
 	SrcIndex int    `json:"srcIndex"`
-	Mode     string `json:"mode"` // copy | stereo_aac
+	Mode     string `json:"mode"` // copy | encode
 	Title    string `json:"title,omitempty"`
 	Lang     string `json:"lang,omitempty"`
 	Default  bool   `json:"default"`
@@ -67,6 +66,13 @@ type AudioOut struct {
 	Layout   string `json:"layout,omitempty"`
 	Channels int    `json:"channels"`
 	Codec    string `json:"codec"`
+	// What an encoded track becomes.
+	OutLayout   string `json:"outLayout,omitempty"` // 7.1 | 5.1 | stereo | mono
+	OutChannels int    `json:"outChannels,omitempty"`
+	OutCodec    string `json:"outCodec,omitempty"` // aac | ac3 | eac3 | opus
+	BitrateK    int    `json:"bitrateK,omitempty"`
+	Downmix     string `json:"downmix,omitempty"`
+	Normalize   bool   `json:"normalize,omitempty"`
 }
 
 // SubOut is one subtitle stream of the output.
@@ -131,52 +137,6 @@ func lossless(s ffmpeg.Stream) bool {
 		return true
 	}
 	return s.Codec == "dts" && strings.Contains(strings.ToLower(s.Profile), "ma")
-}
-
-// stereoSource picks the best multichannel English track to downmix: most channels,
-// then lossless over lossy, then the highest bitrate, preferring the default track.
-// Tracks with no language tag count as English only when no tagged English track exists.
-func stereoSource(kept []ffmpeg.Stream) (ffmpeg.Stream, bool) {
-	pick := func(want string) []ffmpeg.Stream {
-		var c []ffmpeg.Stream
-		for _, s := range kept {
-			if lang(s) == want && s.Channels > 2 {
-				c = append(c, s)
-			}
-		}
-		return c
-	}
-	c := pick("eng")
-	if len(c) == 0 {
-		c = pick("und")
-	}
-	if len(c) == 0 {
-		return ffmpeg.Stream{}, false
-	}
-	sort.SliceStable(c, func(i, j int) bool {
-		a, b := c[i], c[j]
-		switch {
-		case a.Channels != b.Channels:
-			return a.Channels > b.Channels
-		case lossless(a) != lossless(b):
-			return lossless(a)
-		case a.BitRate != b.BitRate:
-			return a.BitRate > b.BitRate
-		case a.Default != b.Default:
-			return a.Default
-		}
-		return a.Index < b.Index
-	})
-	return c[0], true
-}
-
-func hasEnglishStereo(kept []ffmpeg.Stream) bool {
-	for _, s := range kept {
-		if lang(s) == "eng" && s.Channels == 2 {
-			return true
-		}
-	}
-	return false
 }
 
 // MakePlan decides what to do with a file. It never touches the disk.
@@ -262,34 +222,7 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 			keptAudio = main
 		}
 	}
-	var out []AudioOut
-	for _, a := range keptAudio {
-		out = append(out, AudioOut{SrcIndex: a.Index, Mode: "copy", Lang: lang(a), Layout: a.Layout, Channels: a.Channels, Codec: a.Codec})
-	}
-	stereoAdded := false
-	if p.Stereo.Enabled && !(p.Stereo.SkipIfEnglishExist && hasEnglishStereo(keptAudio)) {
-		if src, ok := stereoSource(keptAudio); ok {
-			st := AudioOut{SrcIndex: src.Index, Mode: "stereo_aac", Title: p.Stereo.Title, Lang: lang(src), Layout: src.Layout, Channels: src.Channels, Codec: src.Codec}
-			if p.Stereo.PlaceFirst {
-				out = append([]AudioOut{st}, out...)
-			} else {
-				out = append(out, st)
-			}
-			stereoAdded = true
-		}
-	}
-	if len(out) > 0 {
-		def := 0
-		if stereoAdded && p.Stereo.MakeDefault {
-			for i, a := range out {
-				if a.Mode == "stereo_aac" {
-					def = i
-				}
-			}
-		}
-		out[def].Default = true
-	}
-	plan.Audio = out
+	plan.Audio = planAudio(keptAudio, p, &plan.Notes)
 
 	// Subtitles.
 	allSubs := info.Subtitles()
@@ -337,8 +270,7 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 	}
 
 	// A copy that would change nothing is not worth doing.
-	if !plan.Video.Encode && !stereoAdded && strings.Contains(info.Container, "matroska") &&
-		len(plan.Audio) == len(allAudio) && len(plan.Subs) == len(allSubs) && droppedAttach == 0 {
+	if !plan.Video.Encode && audioUnchanged(plan.Audio, allAudio) && strings.Contains(info.Container, "matroska") && len(plan.Subs) == len(allSubs) && droppedAttach == 0 {
 		return skip(SkipNothingToDo)
 	}
 	return plan
@@ -386,12 +318,7 @@ func (p Plan) Describe() []string {
 		out = append(out, "video filters: "+strings.Join(fx, ", "))
 	}
 	for _, a := range p.Audio {
-		switch a.Mode {
-		case "stereo_aac":
-			out = append(out, fmt.Sprintf("audio: new stereo AAC track from the %s %d-channel %s track", a.Lang, a.Channels, a.Codec))
-		default:
-			out = append(out, fmt.Sprintf("audio: keep %s %d-channel %s", a.Lang, a.Channels, a.Codec))
-		}
+		out = append(out, describeAudio(a))
 	}
 	if len(p.Subs) > 0 {
 		langs := make([]string, len(p.Subs))

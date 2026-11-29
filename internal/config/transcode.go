@@ -59,10 +59,50 @@ type Video struct {
 	TenBitSDR bool `json:"tenBitSdr"`
 }
 
-// Audio is the policy for the tracks that are kept as they are.
+// AudioTrack is one wanted audio track of the output. For every language that is kept,
+// the file gets this track if the source can supply it: a source track with exactly this
+// many channels is used, otherwise the nearest track with more channels is downmixed.
+// A layout the source cannot supply (nothing at or above it) is skipped, never made up.
+type AudioTrack struct {
+	Layout string `json:"layout"` // 7.1 | 5.1 | stereo | mono
+	Codec  string `json:"codec"`  // aac | ac3 | eac3 | opus
+	// BitrateK is the encoder bitrate; 0 picks a sensible one for the codec and layout.
+	BitrateK int `json:"bitrateK"`
+	// Title may contain {language}, replaced by the language's name (English, French, ...).
+	Title string `json:"title"`
+	// Default marks this as the track players start with (the first one so marked wins).
+	Default bool `json:"default"`
+	// UseExisting uses a source track that already has this layout untouched, instead of
+	// encoding it again.
+	UseExisting bool `json:"useExisting"`
+	// Downmix and Normalize apply to a track that is built (not used as it is).
+	Downmix   string `json:"downmix"`   // dialogue_boost | plain (stereo built from surround)
+	Normalize bool   `json:"normalize"` // loudness to -16 LUFS (EBU R128)
+}
+
+// Audio is the policy for the audio tracks.
 type Audio struct {
+	// Tracks are the wanted output tracks, in output order. Nil means "not set up yet"
+	// (a profile saved before this list existed); an empty list means none.
+	Tracks []AudioTrack `json:"tracks"`
+	// KeepOthers also keeps the source tracks (in the wanted languages) that no entry
+	// replaced, after the listed tracks.
+	KeepOthers bool `json:"keepOthers"`
 	// DropCommentary removes director/cast commentary tracks (when another track remains).
 	DropCommentary bool `json:"dropCommentary"`
+}
+
+// Channels returns how many channels a layout has.
+func Channels(layout string) int {
+	switch layout {
+	case "7.1":
+		return 8
+	case "5.1":
+		return 6
+	case "stereo":
+		return 2
+	}
+	return 1
 }
 
 // Subtitles says what happens to the subtitle tracks that match the languages.
@@ -76,7 +116,8 @@ type Tidy struct {
 	DropChapters  bool `json:"dropChapters"`
 }
 
-// Stereo is the extra stereo audio track.
+// Stereo is the extra stereo track setting that profiles had before the audio track list
+// existed. It is only read from old saves and turned into an AudioTrack.
 type Stereo struct {
 	Enabled            bool   `json:"enabled"`
 	BitrateK           int    `json:"bitrateK"`
@@ -117,10 +158,13 @@ type Profile struct {
 	Languages Languages `json:"languages"`
 	Video     Video     `json:"video"`
 	Audio     Audio     `json:"audio"`
-	Stereo    Stereo    `json:"stereo"`
 	Subtitles Subtitles `json:"subtitles"`
 	Tidy      Tidy      `json:"tidy"`
 	Verify    Verify    `json:"verify"`
+
+	// LegacyStereo is read from profiles saved before the audio track list; upgrade turns
+	// it into Audio.Tracks and clears it.
+	LegacyStereo *Stereo `json:"stereo,omitempty"`
 }
 
 // Queue limits how much work runs at once: one limit for every kind of job (encodes and
@@ -153,10 +197,11 @@ func DefaultProfile() Profile {
 	p.Video = Video{Preset: "p5", QP: 22, Container: "mkv", DolbyVision: "skip", HEVCSource: "copy"}
 	p.Subtitles.Mode = "keep"
 	p.Video.HDRMode, p.Video.Tonemapper = "keep", "hable"
-	p.Stereo = Stereo{
-		Enabled: true, BitrateK: 192, Title: "English Stereo (AAC)",
-		MakeDefault: true, PlaceFirst: true, SkipIfEnglishExist: true, Downmix: "dialogue_boost",
-	}
+	p.Audio.KeepOthers = true
+	p.Audio.Tracks = []AudioTrack{{
+		Layout: "stereo", Codec: "aac", BitrateK: 192, Title: "{language} Stereo (AAC)",
+		Default: true, UseExisting: true, Downmix: "dialogue_boost",
+	}}
 	p.Verify.FullDecode = "full"
 	return p
 }
@@ -204,6 +249,7 @@ func trimSep(p string) string { return strings.TrimRight(p, `/\`) }
 // Validate normalises p in place and returns the first problem found, phrased for the user.
 // Rules that involve other profiles or the shared settings are checked by the Service.
 func (p *Profile) Validate() error {
+	p.upgrade()
 	p.Name = strings.TrimSpace(p.Name)
 	p.Category = strings.TrimSpace(p.Category)
 	p.SabCategory = strings.TrimSpace(p.SabCategory)
@@ -211,7 +257,6 @@ func (p *Profile) Validate() error {
 	p.Paths.ReportedOutputDir = strings.TrimSpace(p.Paths.ReportedOutputDir)
 	p.Files.Extensions = cleanList(p.Files.Extensions, ".")
 	p.Languages.Keep = cleanList(p.Languages.Keep, "")
-	p.Stereo.Title = strings.TrimSpace(p.Stereo.Title)
 	if p.Subtitles.Mode == "" { // profiles saved before these settings existed
 		p.Subtitles.Mode = "keep"
 	}
@@ -261,14 +306,17 @@ func (p *Profile) Validate() error {
 		return errors.New("the tone-mapping curve must be hable, mobius or reinhard")
 	case !oneOf(p.Subtitles.Mode, "keep", "text_only", "none"):
 		return errors.New("subtitles must be 'keep', 'text_only' or 'none'")
-	case p.Stereo.BitrateK < 64 || p.Stereo.BitrateK > 640:
-		return errors.New("stereo bitrate must be between 64 and 640 kbps")
-	case p.Stereo.Enabled && p.Stereo.Title == "":
-		return errors.New("give the stereo track a title")
-	case !oneOf(p.Stereo.Downmix, "dialogue_boost", "plain"):
-		return errors.New("downmix must be 'dialogue_boost' or 'plain'")
+	case len(p.Audio.Tracks) == 0 && !p.Audio.KeepOthers:
+		return errors.New("list at least one audio track, or keep the original tracks")
+	case len(p.Audio.Tracks) > 8:
+		return errors.New("at most 8 audio tracks can be listed")
 	case !oneOf(p.Verify.FullDecode, "full", "sample", "off"):
 		return errors.New("verify mode must be 'full', 'sample' or 'off'")
+	}
+	for i := range p.Audio.Tracks {
+		if err := p.Audio.Tracks[i].validate(i + 1); err != nil {
+			return err
+		}
 	}
 	for _, e := range p.Files.Extensions {
 		if !extRe.MatchString(e) {
@@ -281,6 +329,52 @@ func (p *Profile) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (t *AudioTrack) validate(n int) error {
+	t.Title = strings.TrimSpace(t.Title)
+	if t.Downmix == "" {
+		t.Downmix = "dialogue_boost"
+	}
+	switch {
+	case !oneOf(t.Layout, "7.1", "5.1", "stereo", "mono"):
+		return fmt.Errorf("audio track %d: choose 7.1, 5.1, stereo or mono", n)
+	case !oneOf(t.Codec, "aac", "ac3", "eac3", "opus"):
+		return fmt.Errorf("audio track %d: choose AAC, AC3, E-AC3 or Opus", n)
+	case t.Layout == "7.1" && (t.Codec == "ac3" || t.Codec == "eac3"):
+		return fmt.Errorf("audio track %d: AC3 and E-AC3 cannot hold 7.1 (use AAC or Opus)", n)
+	case t.BitrateK != 0 && (t.BitrateK < 32 || t.BitrateK > 1536):
+		return fmt.Errorf("audio track %d: the bitrate must be between 32 and 1536 kbps (or 0 for automatic)", n)
+	case t.Codec == "ac3" && t.BitrateK > 640:
+		return fmt.Errorf("audio track %d: AC3 tops out at 640 kbps", n)
+	case len([]rune(t.Title)) > 80:
+		return fmt.Errorf("audio track %d: the title is too long (80 characters at most)", n)
+	case !oneOf(t.Downmix, "dialogue_boost", "plain"):
+		return fmt.Errorf("audio track %d: downmix must be 'dialogue_boost' or 'plain'", n)
+	}
+	return nil
+}
+
+// upgrade turns the old single stereo setting into an audio track list: the same behaviour
+// as before (the original tracks stay, one stereo AAC track is added first).
+func (p *Profile) upgrade() {
+	if p.Audio.Tracks != nil {
+		p.LegacyStereo = nil
+		return
+	}
+	p.Audio.Tracks = []AudioTrack{}
+	p.Audio.KeepOthers = true
+	if st := p.LegacyStereo; st != nil && st.Enabled {
+		t := AudioTrack{
+			Layout: "stereo", Codec: "aac", BitrateK: st.BitrateK, Title: st.Title, Default: st.MakeDefault,
+			UseExisting: st.SkipIfEnglishExist, Downmix: st.Downmix, Normalize: st.Normalize,
+		}
+		if t.BitrateK < 32 || t.BitrateK > 640 {
+			t.BitrateK = 192
+		}
+		p.Audio.Tracks = append(p.Audio.Tracks, t)
+	}
+	p.LegacyStereo = nil
 }
 
 // Validate normalises e in place and returns the first problem found.
@@ -314,6 +408,9 @@ func newID() string {
 func cloneProfile(p Profile) Profile {
 	p.Files.Extensions = append([]string(nil), p.Files.Extensions...)
 	p.Languages.Keep = append([]string(nil), p.Languages.Keep...)
+	if p.Audio.Tracks != nil {
+		p.Audio.Tracks = append([]AudioTrack{}, p.Audio.Tracks...)
+	}
 	return p
 }
 
@@ -486,7 +583,10 @@ type legacy struct {
 // existing install keeps working after an upgrade.
 func (s *Service) migrate() error {
 	d, e := DefaultProfile(), DefaultEngine()
-	old := legacy{Files: d.Files, Languages: d.Languages, Video: d.Video, Stereo: d.Stereo, Verify: d.Verify, Queue: e.Queue}
+	old := legacy{Files: d.Files, Languages: d.Languages, Video: d.Video, Stereo: Stereo{
+		Enabled: true, BitrateK: 192, Title: "English Stereo (AAC)",
+		MakeDefault: true, PlaceFirst: true, SkipIfEnglishExist: true, Downmix: "dialogue_boost",
+	}, Verify: d.Verify, Queue: e.Queue}
 	old.Paths.OutputDir, old.Paths.WorkDir = d.Paths.OutputDir, e.WorkDir
 	old.Progress.DownloadShare = e.Progress.DownloadShare
 	hadPolicy, err := s.st.GetJSON(legacySection, &old)
@@ -510,7 +610,7 @@ func (s *Service) migrate() error {
 		s.engine.Queue = old.Queue
 	}
 	if cat := strings.TrimSpace(oldClients.Qbit.Category); cat != "" {
-		p := Profile{ID: newID(), Name: "Default", Category: cat, Files: old.Files, Languages: old.Languages, Video: old.Video, Stereo: old.Stereo, Verify: old.Verify}
+		p := Profile{ID: newID(), Name: "Default", Category: cat, Files: old.Files, Languages: old.Languages, Video: old.Video, LegacyStereo: &old.Stereo, Verify: old.Verify}
 		p.Paths.OutputDir, p.Paths.ReportedOutputDir = old.Paths.OutputDir, old.Paths.ReportedOutputDir
 		if p.Validate() == nil {
 			s.profiles = append(s.profiles, cloneProfile(p))

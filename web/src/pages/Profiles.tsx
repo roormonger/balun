@@ -128,7 +128,7 @@ export default function Profiles() {
 
 function summary(p: Profile): string {
   const parts = [`QP ${p.video.qp}, preset ${p.video.preset}`]
-  parts.push(p.stereo.enabled ? `stereo AAC ${p.stereo.bitrateK}k` : 'no stereo track')
+  parts.push(p.audio.tracks.length > 0 ? `audio ${p.audio.tracks.map((t) => (t.layout === 'stereo' ? 'stereo' : t.layout)).join(' + ')}` : 'original audio')
   parts.push(`languages ${p.languages.keep.join(', ')}`)
   parts.push(`output ${p.paths.outputDir}`)
   return parts.join(' · ')

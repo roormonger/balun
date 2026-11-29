@@ -64,13 +64,13 @@ func verify(ctx context.Context, tools *ffmpeg.Tools, src *ffmpeg.Info, srcSize 
 		}
 	}
 
-	// Audio: the new stereo track must be what we asked for.
+	// Audio: every encoded track must be what we asked for.
 	for i, a := range plan.Audio {
-		if a.Mode != "stereo_aac" {
+		if a.Mode != AudioEncode {
 			continue
 		}
-		if oa[i].Channels != 2 || oa[i].Codec != "aac" {
-			return fmt.Errorf("audio track %d should be stereo AAC but is %d-channel %s", i+1, oa[i].Channels, oa[i].Codec)
+		if oa[i].Channels != a.OutChannels || oa[i].Codec != a.OutCodec {
+			return fmt.Errorf("audio track %d should be %s %s but is %d-channel %s", i+1, a.OutLayout, outCodecLabel(a.OutCodec), oa[i].Channels, oa[i].Codec)
 		}
 	}
 	for i, a := range plan.Audio {

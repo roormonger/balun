@@ -1,6 +1,7 @@
 import { Button, Description, Input, Label, ListBox, Modal, Select, TextField, toast } from '@heroui/react'
 import { useState, type ReactNode } from 'react'
 import { api, errMsg, type Profile, type ProfilesView } from '../api'
+import { AudioTrackModal, autoKbps, codecLabel, layoutLabel } from './AudioTrackModal'
 import { Num, Pick, Toggle } from './Form'
 
 const list = (s: string) => s.split(/[,\s]+/).filter(Boolean)
@@ -107,6 +108,10 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
   const [langs, setLangs] = useState(initial.languages.keep.join(', '))
   const [newCat, setNewCat] = useState('')
   const [busy, setBusy] = useState('')
+  // The audio track list: which row is being dragged / hovered, and the track dialog.
+  const [drag, setDrag] = useState<number | null>(null)
+  const [over, setOver] = useState<number | null>(null)
+  const [editing, setEditing] = useState<{ index: number | null } | null>(null)
 
   const edit = (fn: (c: Profile) => void) =>
     setP((prev) => {
@@ -114,6 +119,14 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
       fn(next)
       return next
     })
+
+  const moveTrack = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= p.audio.tracks.length) return
+    edit((c) => {
+      const [t] = c.audio.tracks.splice(from, 1)
+      c.audio.tracks.splice(to, 0, t)
+    })
+  }
 
   const current = (): Profile => ({ ...p, files: { extensions: list(exts) }, languages: { ...p.languages, keep: list(langs) } })
 
@@ -290,55 +303,80 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
             <p className="text-xs text-muted">Dolby Vision files are skipped and imported as they are.</p>
           </Box>
 
-          <Box title="Audio">
-            <div className="rounded-lg bg-default/50 p-3 text-sm">
-              <p className="mb-2 font-medium">What the output file gets</p>
-              <div className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
-                <p>
-                  <span className="font-medium">Source has surround (5.1 or more):</span>{' '}
-                  {p.stereo.enabled
-                    ? 'two tracks. The original surround track is kept untouched, plus a new stereo AAC track made from it.'
-                    : 'the original tracks, untouched.'}
-                </p>
-                <p>
-                  <span className="font-medium">Source is stereo or mono only:</span> the original tracks, untouched. A surround track is never
-                  made up from stereo.
-                </p>
-              </div>
+          <Box title="Audio" wide>
+            <p className="text-xs text-muted">
+              For each language you keep, the file gets these tracks in this order. A source track with the same channels is used; otherwise the next
+              one up is mixed down. A layout the source cannot supply is skipped; nothing is ever upmixed.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              {p.audio.tracks.length === 0 && (
+                <p className="rounded-lg border border-dashed border-separator p-3 text-center text-sm text-muted">No tracks listed yet.</p>
+              )}
+              {p.audio.tracks.map((t, i) => (
+                <div
+                  key={i}
+                  draggable
+                  onDragStart={(e) => {
+                    setDrag(i)
+                    e.dataTransfer.effectAllowed = 'move'
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    setOver(i)
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    if (drag !== null) moveTrack(drag, i)
+                    setDrag(null)
+                    setOver(null)
+                  }}
+                  onDragEnd={() => {
+                    setDrag(null)
+                    setOver(null)
+                  }}
+                  className={`flex items-center gap-2 rounded-lg border bg-surface px-2 py-1.5 ${
+                    over === i && drag !== null && drag !== i ? 'border-accent' : 'border-separator'
+                  } ${drag === i ? 'opacity-50' : ''}`}
+                >
+                  <span className="cursor-grab select-none px-1 text-muted" title="Drag to reorder" aria-hidden>
+                    ⋮⋮
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {layoutLabel(t.layout)} · {codecLabel(t.codec)} {t.bitrateK || autoKbps(t.codec, t.layout)}k{t.bitrateK === 0 && ' (auto)'}
+                    </p>
+                    <p className="truncate text-xs text-muted">
+                      {[t.title || 'automatic title', t.useExisting ? 'source copied if it matches' : 'always encoded', t.default && 'default', t.normalize && 'normalized']
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <Button size="sm" variant="ghost" isIconOnly aria-label="Move up" isDisabled={i === 0} onPress={() => moveTrack(i, i - 1)}>
+                    ↑
+                  </Button>
+                  <Button size="sm" variant="ghost" isIconOnly aria-label="Move down" isDisabled={i === p.audio.tracks.length - 1} onPress={() => moveTrack(i, i + 1)}>
+                    ↓
+                  </Button>
+                  <Button size="sm" variant="secondary" onPress={() => setEditing({ index: i })}>
+                    Edit
+                  </Button>
+                  <Button size="sm" variant="ghost" onPress={() => edit((c) => c.audio.tracks.splice(i, 1))}>
+                    Remove
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <div>
+              <Button size="sm" variant="secondary" isDisabled={p.audio.tracks.length >= 8} onPress={() => setEditing({ index: null })}>
+                Add audio track
+              </Button>
             </div>
             <Toggle
-              label="Add a stereo AAC track next to the surround one"
-              description="So clients on stereo systems never make your media server transcode. Built from the best English (or untagged) surround track."
-              on={p.stereo.enabled}
-              onChange={(v) => edit((c) => (c.stereo.enabled = v))}
+              label="Also keep other original tracks"
+              description="Source tracks in your languages that no entry above used, added after the listed ones."
+              on={p.audio.keepOthers}
+              onChange={(v) => edit((c) => (c.audio.keepOthers = v))}
             />
-            {p.stereo.enabled && (
-              <>
-                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                  <TextField value={p.stereo.title} onChange={(v) => edit((c) => (c.stereo.title = v))}>
-                    <Label>Track title</Label>
-                    <Input variant="secondary" />
-                  </TextField>
-                  <Num className="w-full" label="Bitrate (kbps)" min={64} max={640} value={p.stereo.bitrateK} onChange={(v) => edit((c) => (c.stereo.bitrateK = v))} />
-                  <Pick
-                    className="w-full"
-                    label="Downmix"
-                    value={p.stereo.downmix}
-                    options={[
-                      { id: 'dialogue_boost', label: 'Dialogue boost' },
-                      { id: 'plain', label: 'Plain' },
-                    ]}
-                    onChange={(v) => edit((c) => (c.stereo.downmix = v))}
-                  />
-                </div>
-                <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
-                  <Toggle label="Make it the default track" on={p.stereo.makeDefault} onChange={(v) => edit((c) => (c.stereo.makeDefault = v))} />
-                  <Toggle label="Put it first in the list" description="Some clients ignore the flag." on={p.stereo.placeFirst} onChange={(v) => edit((c) => (c.stereo.placeFirst = v))} />
-                  <Toggle label="Skip if English stereo exists" on={p.stereo.skipIfEnglishExists} onChange={(v) => edit((c) => (c.stereo.skipIfEnglishExists = v))} />
-                  <Toggle label="Normalize loudness" description="EBU R128 to -16 LUFS: no more volume jumps." on={p.stereo.normalize} onChange={(v) => edit((c) => (c.stereo.normalize = v))} />
-                </div>
-              </>
-            )}
           </Box>
 
           <Box title="Files and tracks">
@@ -376,7 +414,7 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
             </div>
           </Box>
 
-          <Box title="Output and safety" wide>
+          <Box title="Output and safety">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
               <TextField value={p.paths.outputDir} onChange={(v) => edit((c) => (c.paths.outputDir = v))}>
                 <Label>Output folder</Label>
@@ -407,6 +445,19 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
           </Box>
         </div>
       </Modal.Body>
+      {editing && (
+        <AudioTrackModal
+          track={editing.index === null ? null : p.audio.tracks[editing.index]}
+          onClose={() => setEditing(null)}
+          onSave={(t) => {
+            edit((c) => {
+              if (editing.index === null) c.audio.tracks.push(t)
+              else c.audio.tracks[editing.index] = t
+            })
+            setEditing(null)
+          }}
+        />
+      )}
       <Modal.Footer>
         <Button variant="ghost" className="mr-auto" isDisabled={busy !== ''} onPress={resetToDefaults}>
           Reset settings to defaults

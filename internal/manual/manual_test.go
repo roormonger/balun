@@ -198,7 +198,7 @@ func TestOutputModeMirrorsFolderStructure(t *testing.T) {
 				t.Fatalf("job %d: no %q line in its log:\n%s", j.ID, want, all.String())
 			}
 		}
-		for _, want := range []string{"queued from", "h264 640x360", "new stereo AAC track", "ffmpeg -hide_banner", "libx265", "passed:", "saving the result to", "done"} {
+		for _, want := range []string{"queued from", "h264 640x360", "stereo AAC 192 kbps", "ffmpeg -hide_banner", "libx265", "passed:", "saving the result to", "done"} {
 			if !strings.Contains(all.String(), want) {
 				t.Fatalf("job %d: its log lacks %q:\n%s", j.ID, want, all.String())
 			}

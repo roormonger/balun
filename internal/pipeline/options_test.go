@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"holytranscode/internal/config"
+
 	"holytranscode/internal/ffmpeg"
 )
 
@@ -39,7 +41,7 @@ func TestTrackOptions(t *testing.T) {
 		ffmpeg.Stream{Type: "subtitle", Codec: "subrip", Lang: "eng"},
 		ffmpeg.Stream{Type: "subtitle", Codec: "hdmv_pgs_subtitle", Lang: "eng"})
 	p := profile()
-	p.Stereo.Enabled = false
+	p.Audio.Tracks = []config.AudioTrack{}
 	p.Audio.DropCommentary = true
 	if pl := MakePlan(in, p); len(pl.Audio) != 1 {
 		t.Errorf("commentary kept: %+v", pl.Audio)
@@ -56,7 +58,7 @@ func TestTrackOptions(t *testing.T) {
 
 func TestTidyAndNormalizeArgs(t *testing.T) {
 	p := profile()
-	p.Tidy.FixTimestamps, p.Tidy.DropChapters, p.Stereo.Normalize = true, true, true
+	p.Tidy.FixTimestamps, p.Tidy.DropChapters, p.Audio.Tracks[0].Normalize = true, true, true
 	pl := MakePlan(info(h264, audio("ac3", "eng", 6, "5.1")), p)
 	args := strings.Join(BuildArgs("in.mp4", "out.mkv", pl, p, Options{Encoder: EncoderNVENC}), " ")
 	for _, want := range []string{"-fflags +genpts -i in.mp4", "-map_chapters -1", "loudnorm=I=-16", "aresample=48000"} {

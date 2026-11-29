@@ -127,6 +127,9 @@ func LoadWithSecrets(st *store.Store, box *secrets.Box) (*Service, error) {
 	if s.profiles == nil {
 		s.profiles = []Profile{}
 	}
+	for i := range s.profiles {
+		s.profiles[i].upgrade()
+	}
 	// Unmarshalling into the defaults keeps defaults for any field missing in older saves.
 	if _, err := st.GetJSON(engineSection, &s.engine); err != nil {
 		return nil, err

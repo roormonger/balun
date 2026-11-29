@@ -133,6 +133,17 @@ export function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+export interface AudioTrack {
+  layout: string
+  codec: string
+  bitrateK: number
+  title: string
+  default: boolean
+  useExisting: boolean
+  downmix: string
+  normalize: boolean
+}
+
 export interface Profile {
   id: string
   name: string
@@ -155,19 +166,9 @@ export interface Profile {
     hdrMode: string
     tonemapper: string
   }
-  audio: { dropCommentary: boolean }
+  audio: { tracks: AudioTrack[]; keepOthers: boolean; dropCommentary: boolean }
   subtitles: { mode: string }
   tidy: { fixTimestamps: boolean; dropChapters: boolean }
-  stereo: {
-    enabled: boolean
-    bitrateK: number
-    title: string
-    makeDefault: boolean
-    placeFirst: boolean
-    skipIfEnglishExists: boolean
-    downmix: string
-    normalize: boolean
-  }
   verify: { fullDecode: string }
 }
 
