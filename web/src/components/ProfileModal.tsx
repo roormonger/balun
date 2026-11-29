@@ -1,4 +1,4 @@
-import { Accordion, Button, Description, Input, Label, ListBox, Modal, Select, TextField, toast } from '@heroui/react'
+import { Button, Description, Input, Label, ListBox, Modal, Select, TextField, toast } from '@heroui/react'
 import { useState, type ReactNode } from 'react'
 import { api, errMsg, type Profile, type ProfilesView } from '../api'
 import { Num, Pick, Toggle } from './Form'
@@ -168,6 +168,7 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
         <p className="mt-1 text-sm text-muted">A job gets the settings of the profile whose category it was downloaded with. Other downloads are left alone.</p>
       </Modal.Header>
       <Modal.Body className="flex flex-col gap-4 px-6 py-4">
+        <Box title="Profile">
         <div className="grid gap-x-4 gap-y-3 md:grid-cols-2 lg:grid-cols-3">
           <TextField value={p.name} onChange={(v) => edit((c) => (c.name = v))}>
             <Label>Name</Label>
@@ -204,9 +205,10 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
             onChange={(v) => edit((c) => (c.sabCategory = v))}
           />
         </div>
+        </Box>
 
-        <Accordion allowsMultipleExpanded defaultExpandedKeys={['video', 'audio']} className="w-full">
-          <Panel id="video" title="Video" summary={`HEVC via NVENC · QP ${p.video.qp} · ${p.video.preset}`}>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Box title="Video" wide>
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
               <Num className="w-full" label="Quality (QP)" hint="Lower = better, bigger." min={10} max={40} value={p.video.qp} onChange={(v) => edit((c) => (c.video.qp = v))} />
               <Pick
@@ -286,9 +288,9 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
               </div>
             </div>
             <p className="text-xs text-muted">Dolby Vision files are skipped and imported as they are.</p>
-          </Panel>
+          </Box>
 
-          <Panel id="audio" title="Audio" summary={p.stereo.enabled ? `keep originals + stereo AAC ${p.stereo.bitrateK} kbps` : 'keep originals'}>
+          <Box title="Audio">
             <div className="rounded-lg bg-default/50 p-3 text-sm">
               <p className="mb-2 font-medium">What the output file gets</p>
               <div className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
@@ -312,7 +314,7 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
             />
             {p.stereo.enabled && (
               <>
-                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
                   <TextField value={p.stereo.title} onChange={(v) => edit((c) => (c.stereo.title = v))}>
                     <Label>Track title</Label>
                     <Input variant="secondary" />
@@ -337,10 +339,10 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                 </div>
               </>
             )}
-          </Panel>
+          </Box>
 
-          <Panel id="tracks" title="Files and tracks" summary={`${list(exts).join(', ') || 'no types'} · keep ${list(langs).join(', ') || 'no languages'}`}>
-            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+          <Box title="Files and tracks">
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
               <TextField value={exts} onChange={setExts}>
                 <Label>File types to process</Label>
                 <Input variant="secondary" placeholder="mkv, mp4, avi" />
@@ -372,9 +374,9 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
               />
               <Toggle label="Drop commentary tracks" description="Only when another audio track remains." on={p.audio.dropCommentary} onChange={(v) => edit((c) => (c.audio.dropCommentary = v))} />
             </div>
-          </Panel>
+          </Box>
 
-          <Panel id="output" title="Output and safety" summary={p.paths.outputDir || 'no folder'}>
+          <Box title="Output and safety" wide>
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
               <TextField value={p.paths.outputDir} onChange={(v) => edit((c) => (c.paths.outputDir = v))}>
                 <Label>Output folder</Label>
@@ -402,8 +404,8 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                 <Toggle label="Remove chapters" on={p.tidy.dropChapters} onChange={(v) => edit((c) => (c.tidy.dropChapters = v))} />
               </div>
             </div>
-          </Panel>
-        </Accordion>
+          </Box>
+        </div>
       </Modal.Body>
       <Modal.Footer>
         <Button variant="ghost" className="mr-auto" isDisabled={busy !== ''} onPress={resetToDefaults}>
@@ -420,20 +422,12 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
   )
 }
 
-// One collapsible section: the title with a short summary of its current value.
-function Panel({ id, title, summary, children }: { id: string; title: string; summary?: string; children: ReactNode }) {
+// One bordered container for a group of related settings.
+function Box({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
   return (
-    <Accordion.Item id={id}>
-      <Accordion.Heading>
-        <Accordion.Trigger>
-          <span className="font-semibold">{title}</span>
-          {summary && <span className="ml-3 truncate text-sm font-normal text-muted">{summary}</span>}
-          <Accordion.Indicator />
-        </Accordion.Trigger>
-      </Accordion.Heading>
-      <Accordion.Panel>
-        <Accordion.Body className="flex flex-col gap-3">{children}</Accordion.Body>
-      </Accordion.Panel>
-    </Accordion.Item>
+    <section className={`flex flex-col gap-3 rounded-xl border border-separator bg-default/20 p-4 ${wide ? 'lg:col-span-2' : ''}`}>
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {children}
+    </section>
   )
 }
