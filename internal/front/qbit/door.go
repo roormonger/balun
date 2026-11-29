@@ -40,13 +40,16 @@ type Door struct {
 	st   *store.Store
 	rep  *report.Reporter
 
+	stopped   map[string]string // per client: the state of a finished, no longer seeding download
+	stoppedAt map[string]time.Time
+
 	mu       sync.Mutex
 	sessions map[string]time.Time
 }
 
 // New creates the front door.
 func New(cfg *config.Service, prov *backend.Provider, st *store.Store) *Door {
-	return &Door{cfg: cfg, prov: prov, st: st, sessions: map[string]time.Time{}}
+	return &Door{cfg: cfg, prov: prov, st: st, sessions: map[string]time.Time{}, stopped: map[string]string{}, stoppedAt: map[string]time.Time{}}
 }
 
 // SetReporter makes the door report progress that includes the transcode (see package report).
@@ -215,6 +218,19 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 		http.Error(w, "backend not configured: "+err.Error(), http.StatusServiceUnavailable)
 		return "backend: " + err.Error()
 	}
+	cid := id
+	if cid == "" {
+		cid = d.prov.DefaultID()
+	}
+	reporting := d.rep != nil && d.rep.On()
+	if reporting && r.Method == http.MethodPost && r.URL.Path == "/api/v2/torrents/delete" {
+		// Removing the results that were imported is not removing the real download.
+		var rest bool
+		if body, rest = d.withoutOurs(body, cid); !rest {
+			w.WriteHeader(http.StatusOK)
+			return "removed the results; the real download is kept"
+		}
+	}
 	resp, err := cl.Do(r.Context(), r.Method, r.URL.RequestURI(), r.Header, body)
 	if err != nil {
 		http.Error(w, "backend error: "+err.Error(), http.StatusBadGateway)
@@ -222,14 +238,21 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 	}
 	defer resp.Body.Close()
 	var patched []byte
-	if r.URL.Path == "/api/v2/torrents/info" && resp.StatusCode == http.StatusOK && d.rep != nil && d.rep.On() {
-		if raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes)); err == nil {
-			cid := id
-			if cid == "" {
-				cid = d.prov.DefaultID()
+	if reporting && resp.StatusCode == http.StatusOK {
+		switch r.URL.Path {
+		case "/api/v2/torrents/info":
+			if raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes)); err == nil {
+				if patched = d.patchTorrents(raw, cid, d.stoppedState(r.Context(), cl, cid)); patched == nil {
+					patched = raw // read it, so send what was read
+				}
 			}
-			if patched = d.patchTorrents(raw, cid); patched == nil {
-				patched = raw // read it, so send what was read
+		case "/api/v2/torrents/files":
+			patched = d.patchFiles(r.URL.Query().Get("hash"), cid)
+		case "/api/v2/torrents/properties":
+			if raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes)); err == nil {
+				if patched = d.patchProperties(raw, r.URL.Query().Get("hash"), cid); patched == nil {
+					patched = raw
+				}
 			}
 		}
 	}

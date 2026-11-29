@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -46,11 +47,17 @@ func (d *Door) patchQueue(ctx context.Context, cl *backend.Client, raw []byte, c
 		return nil
 	}
 	changed := false
+	kept := make([]any, 0, len(slots))
 	for _, s := range slots {
 		slot, _ := s.(map[string]any)
 		id, _ := slot["nzo_id"].(string)
 		cat, _ := slot["cat"].(string)
 		dec := d.rep.Decide("sab", clientID, id, cat, num(slot["percentage"])/100, false)
+		if dec.Mode == report.Hide {
+			changed = true
+			continue
+		}
+		kept = append(kept, s)
 		if dec.Mode != report.Downloading {
 			continue
 		}
@@ -58,6 +65,15 @@ func (d *Door) patchQueue(ctx context.Context, cl *backend.Client, raw []byte, c
 		mb := num(slot["mb"])
 		slot["percentage"] = strconv.Itoa(int(math.Round(dec.Progress * 100)))
 		slot["mbleft"] = fmt.Sprintf("%.2f", mb*(1-dec.Progress))
+	}
+	if gone := len(slots) - len(kept); gone > 0 {
+		slots = kept
+		q["slots"] = slots
+		for _, k := range []string{"noofslots", "noofslots_total"} {
+			if _, has := q[k]; has {
+				q[k] = int64(num(q[k])) - int64(gone)
+			}
+		}
 	}
 
 	// Finished downloads that are still being transcoded stay in the queue.
@@ -138,10 +154,21 @@ func (d *Door) patchHistory(raw []byte, clientID string) []byte {
 		case report.Processing:
 			changed = true
 			continue
+		case report.Hide:
+			changed = true
+			continue
 		case report.Failed:
 			changed = true
 			slot["status"] = "Failed"
 			slot["fail_message"] = "The transcode failed. See the job's log in Balun."
+		case report.Published:
+			// Done: the files are the results, in the output folder.
+			changed = true
+			dec := d.rep.Decide("sab", clientID, id, cat, 1, true)
+			slot["storage"] = dec.ContentDir
+			if _, has := slot["path"]; has {
+				slot["path"] = dec.ContentDir
+			}
 		}
 		kept = append(kept, s)
 	}
@@ -159,4 +186,37 @@ func (d *Door) patchHistory(raw []byte, clientID string) []byte {
 		return nil
 	}
 	return out
+}
+
+// withoutOurs takes the downloads this app made results for out of a delete request: deleting the
+// results the connected app imported must not delete the real download. It returns the query to
+// send on, and whether anything is left to send.
+func (d *Door) withoutOurs(q url.Values, clientID string) (url.Values, bool) {
+	mode := q.Get("mode")
+	if (mode != "history" && mode != "queue") || q.Get("name") != "delete" || q.Get("value") == "" {
+		return q, true
+	}
+	var keep []string
+	handled := false
+	for _, id := range strings.Split(q.Get("value"), ",") {
+		switch {
+		case id == "":
+		case id != "all" && d.rep.Remove("sab", clientID, id):
+			handled = true
+		default:
+			keep = append(keep, id)
+		}
+	}
+	if !handled {
+		return q, true
+	}
+	if len(keep) == 0 {
+		return q, false
+	}
+	out := url.Values{}
+	for k, v := range q {
+		out[k] = v
+	}
+	out.Set("value", strings.Join(keep, ","))
+	return out, true
 }

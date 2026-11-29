@@ -14,6 +14,10 @@ type fakeJobs map[string]report.Item
 
 func (f fakeJobs) Item(kind, clientID, itemID string) report.Item { return f[itemID] }
 
+func (f fakeJobs) RemoveDownload(kind, clientID, itemID string) (bool, error) {
+	return f[itemID].Published, nil
+}
+
 func setup(t *testing.T, jobs fakeJobs) (*report.Reporter, *store.Store, *config.Service) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -124,5 +128,53 @@ func TestQbitDone(t *testing.T) {
 	}
 	if report.QbitDone("uploading", 0.99) {
 		t.Error("not all the data yet")
+	}
+}
+
+func TestAFinishedTranscodeIsReportedWithItsResultFolder(t *testing.T) {
+	pub := report.Item{Known: true, Progress: 1, Published: true, OutDir: "/transcoded", Top: "Show.S01", Files: []string{"Show.S01/Show.S01E01.mkv"}}
+	jobs := fakeJobs{"a": pub}
+	r, st, cfg := setup(t, jobs)
+
+	d := r.Decide("qbit", "q", "a", "tv", 1, true)
+	if d.Mode != report.Published || d.SaveDir != "/transcoded" || d.ContentDir != "/transcoded/Show.S01" || len(d.Files) != 1 || d.Root() != "/transcoded" {
+		t.Fatalf("published: %+v", d)
+	}
+
+	// the folder as Sonarr or Radarr sees it, when the profile says it differs
+	p := cfg.Profiles()[0]
+	p.Paths.ReportedOutputDir = "/data/transcoded/"
+	if _, err := cfg.SaveProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.SaveDir != "/data/transcoded" || d.ContentDir != "/data/transcoded/Show.S01" {
+		t.Fatalf("reported folder: %+v", d)
+	}
+	// a request that does not say the category finds the same profile by its output folder
+	p.Paths.OutputDir = "/transcoded"
+	cfg.SaveProfile(p)
+	if d, ok := r.Results("qbit", "q", "a"); !ok || d.SaveDir != "/data/transcoded" {
+		t.Fatalf("results: %+v %v", d, ok)
+	}
+
+	// removing it: the real download is left alone, and it is not reported again
+	if !r.Remove("qbit", "q", "a") {
+		t.Fatal("removing results that were imported must leave the real download alone")
+	}
+	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Hide {
+		t.Fatalf("after removal: %+v", d)
+	}
+	if _, ok := r.Results("qbit", "q", "a"); ok {
+		t.Fatal("no results for a removed download")
+	}
+	_ = st
+
+	// something the app never made results for goes to the real client
+	if r.Remove("qbit", "q", "unknown") {
+		t.Fatal("an unknown download is the real client's to delete")
+	}
+	jobs["b"] = report.Item{Known: true, Active: true}
+	if r.Remove("qbit", "q", "b") {
+		t.Fatal("a download still being transcoded: stop the jobs, but the real one is deleted too")
 	}
 }

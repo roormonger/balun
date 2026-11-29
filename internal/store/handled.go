@@ -1,6 +1,11 @@
 package store
 
-import "time"
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
 
 // Handled says whether a download was already looked at by the watcher.
 func (s *Store) Handled(kind, clientID, itemID string) (bool, error) {
@@ -34,5 +39,56 @@ func (s *Store) FirstWatch(kind, clientID, category string) (bool, error) {
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// Published is the result of a download whose transcode finished.
+type Published struct {
+	OutDir string   // the output folder the results are in (as this app sees it)
+	Top    string   // the folder of the download inside it
+	Files  []string // the result files, relative to OutDir, with forward slashes
+}
+
+// SetPublished records the results of a download.
+func (s *Store) SetPublished(kind, clientID, itemID string, p Published) error {
+	files, _ := json.Marshal(p.Files)
+	if err := s.MarkHandled(kind, clientID, itemID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE handled SET published=1, out_dir=?, top=?, files=? WHERE client_kind=? AND client_id=? AND item_id=?`,
+		p.OutDir, p.Top, string(files), kind, clientID, itemID)
+	return err
+}
+
+// GetPublished returns the results of a download, if its transcode finished.
+func (s *Store) GetPublished(kind, clientID, itemID string) (Published, bool, error) {
+	var p Published
+	var files string
+	var published int
+	err := s.db.QueryRow(`SELECT published, out_dir, top, files FROM handled WHERE client_kind=? AND client_id=? AND item_id=?`,
+		kind, clientID, itemID).Scan(&published, &p.OutDir, &p.Top, &files)
+	if errors.Is(err, sql.ErrNoRows) || published == 0 {
+		return p, false, nil
+	}
+	if err != nil {
+		return p, false, err
+	}
+	_ = json.Unmarshal([]byte(files), &p.Files)
+	return p, true, nil
+}
+
+// Hide marks a download as removed by the connected app: it is no longer reported.
+func (s *Store) Hide(kind, clientID, itemID string) error {
+	if err := s.MarkHandled(kind, clientID, itemID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE handled SET hidden=1 WHERE client_kind=? AND client_id=? AND item_id=?`, kind, clientID, itemID)
+	return err
+}
+
+// Hidden says whether the connected app removed a download.
+func (s *Store) Hidden(kind, clientID, itemID string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM handled WHERE client_kind=? AND client_id=? AND item_id=? AND hidden=1`, kind, clientID, itemID).Scan(&n)
 	return n > 0, err
 }

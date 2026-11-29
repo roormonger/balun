@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	backend "balun/internal/backend/sab"
@@ -18,6 +19,10 @@ import (
 type jobs map[string]report.Item
 
 func (j jobs) Item(kind, clientID, itemID string) report.Item { return j[itemID] }
+
+func (j jobs) RemoveDownload(kind, clientID, itemID string) (bool, error) {
+	return j[itemID].Published, nil
+}
 
 func TestReportedProgressIncludesTheTranscode(t *testing.T) {
 	real := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -114,5 +119,94 @@ func TestReportedProgressIncludesTheTranscode(t *testing.T) {
 	}
 	if hist["bad"]["status"] != "Failed" || hist["bad"]["fail_message"] == "" {
 		t.Fatalf("a failed transcode is held: %v", hist["bad"])
+	}
+}
+
+func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalKeepsTheOriginal(t *testing.T) {
+	var mu sync.Mutex
+	var deletes []string
+	real := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case q.Get("name") == "delete":
+			mu.Lock()
+			deletes = append(deletes, q.Get("mode")+":"+q.Get("value"))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"status":true}`))
+		case q.Get("mode") == "history":
+			_, _ = w.Write([]byte(`{"history":{"noofslots":3,"slots":[
+				{"nzo_id":"pub","name":"Show","category":"tv-usenet","status":"Completed","storage":"/dl/Show","path":"/dl/Show"},
+				{"nzo_id":"plain","name":"Plain","category":"tv-usenet","status":"Completed","storage":"/dl/Plain"},
+				{"nzo_id":"gone","name":"Removed","category":"tv-usenet","status":"Completed","storage":"/dl/Gone"}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"version":"4.3.2"}`))
+		}
+	}))
+	defer real.Close()
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg, _ := config.Load(st)
+	cfg.Update(func(s *config.Settings) {
+		s.PutSab(config.Sab{URL: real.URL, APIKey: "real"})
+		s.EmulatedSab = config.EmulatedSab{APIKey: holyKey}
+	})
+	p := config.DefaultProfile()
+	p.Name, p.SabCategory = "TV", "tv-usenet"
+	p.Paths.OutputDir, p.Paths.ReportedOutputDir = "/transcoded", "/data/transcoded"
+	cfg.SaveProfile(p)
+	e := cfg.Engine()
+	e.AutoProcess = true
+	cfg.SetEngine(e)
+	st.MarkHandled("sab", "sab", "plain")
+	st.Hide("sab", "sab", "gone")
+
+	door := front.New(cfg, backend.NewProvider(cfg), st)
+	door.SetReporter(report.New(cfg, st, jobs{
+		"pub": {Known: true, Progress: 1, Published: true, OutDir: "/transcoded", Top: "Show", Files: []string{"Show/Show.mkv"}},
+	}))
+	srv := httptest.NewServer(door)
+	defer srv.Close()
+	call := func(query string) map[string]any {
+		t.Helper()
+		resp, err := http.Get(srv.URL + "/api?output=json&apikey=" + holyKey + "&" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("not JSON: %s", raw)
+		}
+		return m
+	}
+
+	h := call("mode=history")["history"].(map[string]any)
+	slots := map[string]map[string]any{}
+	for _, s := range h["slots"].([]any) {
+		m := s.(map[string]any)
+		slots[m["nzo_id"].(string)] = m
+	}
+	if len(slots) != 2 || h["noofslots"] != float64(2) {
+		t.Fatalf("what the app removed is not listed: %v", h)
+	}
+	if s := slots["pub"]; s["status"] != "Completed" || s["storage"] != "/data/transcoded/Show" || s["path"] != "/data/transcoded/Show" {
+		t.Fatalf("finished transcode: %v", s)
+	}
+	if s := slots["plain"]; s["storage"] != "/dl/Plain" {
+		t.Fatalf("a download with nothing to report differently: %v", s)
+	}
+
+	// removing what was imported leaves the original; removing anything else is passed on
+	call("mode=history&name=delete&del_files=1&value=pub")
+	call("mode=history&name=delete&del_files=1&value=pub,plain")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(deletes) != 1 || deletes[0] != "history:plain" {
+		t.Fatalf("what the real SABnzbd was asked to delete: %v", deletes)
 	}
 }

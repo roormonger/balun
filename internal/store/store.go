@@ -100,6 +100,13 @@ var migrations = []string{
 		ts          INTEGER NOT NULL,
 		PRIMARY KEY (client_kind, client_id, category)
 	);`,
+	// What a download's transcode produced, kept with the download (not with its jobs, which can be
+	// cleared), and whether the connected app has removed it.
+	`ALTER TABLE handled ADD COLUMN published INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE handled ADD COLUMN out_dir TEXT NOT NULL DEFAULT '';
+	ALTER TABLE handled ADD COLUMN top TEXT NOT NULL DEFAULT '';
+	ALTER TABLE handled ADD COLUMN files TEXT NOT NULL DEFAULT '';
+	ALTER TABLE handled ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

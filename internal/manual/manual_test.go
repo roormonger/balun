@@ -433,4 +433,29 @@ func TestEnqueueAutoForAFinishedDownload(t *testing.T) {
 			t.Errorf("missing result %s", f)
 		}
 	}
+
+	// every file of the download has its result: the folder and files are noted for the connected app
+	it := e.m.Item("qbit", "q", "hash1")
+	if !it.Published || it.Active || it.Top != "Show.S01.1080p.WEB.x264-GRP" || it.OutDir != out || len(it.Files) != 1 ||
+		it.Files[0] != "Show.S01.1080p.WEB.x264-GRP/Extras/Show.S01E01.1080p.WEB.H.265-GRP.mkv" {
+		t.Fatalf("item: %+v", it)
+	}
+	// still there when the jobs are cleared
+	if _, err := e.m.ClearFinished(); err != nil {
+		t.Fatal(err)
+	}
+	if it := e.m.Item("qbit", "q", "hash1"); !it.Published || !it.Known {
+		t.Fatalf("after clearing: %+v", it)
+	}
+	// the connected app removes it: its folder goes, the other download's stays
+	published, err := e.m.RemoveDownload("qbit", "q", "hash1")
+	if err != nil || !published {
+		t.Fatalf("remove: %v %v", published, err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "Show.S01.1080p.WEB.x264-GRP")); err == nil {
+		t.Error("the results of the removed download are still there")
+	}
+	if _, err := os.Stat(wantFiles[1]); err != nil {
+		t.Error("another download's results must stay")
+	}
 }

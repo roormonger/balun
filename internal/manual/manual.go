@@ -506,6 +506,7 @@ func (m *Manager) finish(j store.ManualJob, status, note string) {
 	if err := m.st.UpdateManualJob(j); err != nil {
 		fmt.Fprintf(os.Stderr, "manual job %d: could not save its result: %v\n", j.ID, err)
 	}
+	m.recordPublished(j)
 	m.mu.Lock()
 	delete(m.live, j.ID)
 	delete(m.cancelled, j.ID)
@@ -529,7 +530,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 	if dest != j.SrcPath {
 		if _, err := os.Stat(dest); err == nil {
 			if j.Mode == ModeOutput {
-				m.finish(j, store.JobSkipped, "the output file already exists")
+				m.finish(j, store.JobSkipped, skippedExisting)
 			} else {
 				m.finish(j, store.JobFailed, "a file named "+filepath.Base(dest)+" already exists next to the original")
 			}
@@ -696,10 +697,19 @@ func (m *Manager) List() ([]Job, error) {
 // Item sums up the jobs made for one download, for the progress reported to the connected apps.
 func (m *Manager) Item(kind, clientID, itemID string) report.Item {
 	jobs, err := m.st.ListAutoJobs(kind, clientID, itemID)
-	if err != nil || len(jobs) == 0 {
+	if err != nil {
+		return report.Item{}
+	}
+	if len(jobs) == 0 { // the jobs were cleared; what they made is still there
+		if pub, ok, err := m.st.GetPublished(kind, clientID, itemID); err == nil && ok {
+			return report.Item{Known: true, Progress: 1, Published: true, OutDir: pub.OutDir, Top: pub.Top, Files: pub.Files}
+		}
 		return report.Item{}
 	}
 	it := report.Item{Known: true}
+	if pub, ok, err := m.st.GetPublished(kind, clientID, itemID); err == nil && ok {
+		it.Published, it.OutDir, it.Top, it.Files = true, pub.OutDir, pub.Top, pub.Files
+	}
 	var weighted, total float64
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -728,6 +738,93 @@ func (m *Manager) Item(kind, clientID, itemID string) report.Item {
 		it.Progress = weighted / total
 	}
 	return it
+}
+
+// topOf is the folder of a download inside the output folder: the first part of a job's folder.
+func topOf(relDir string) string {
+	top, _, _ := strings.Cut(filepath.ToSlash(relDir), "/")
+	return top
+}
+
+const skippedExisting = "the output file already exists"
+
+// resultOf is the result file of a job that has one: a finished job's, or the file that was
+// already there when the job was skipped for that reason.
+func resultOf(j store.ManualJob) (string, bool) {
+	switch {
+	case j.Status == store.JobDone && j.OutPath != "":
+		return j.OutPath, true
+	case j.Status == store.JobSkipped && j.Note == skippedExisting:
+		var prof config.Profile
+		if json.Unmarshal([]byte(j.ProfileJSON), &prof) == nil {
+			prof.Upgrade()
+			p := destination(j, prof.Video)
+			if _, err := os.Stat(p); err == nil {
+				return p, true
+			}
+		}
+	}
+	return "", false
+}
+
+// recordPublished notes, once every file of an automatic job's download has its result, where the
+// results are, so the connected apps can be pointed at them (even after the jobs are cleared).
+func (m *Manager) recordPublished(j store.ManualJob) {
+	if j.Origin != store.OriginAuto || (j.Status != store.JobDone && j.Status != store.JobSkipped) {
+		return
+	}
+	jobs, err := m.st.ListAutoJobs(j.ClientKind, j.ClientID, j.ItemID)
+	if err != nil || len(jobs) == 0 {
+		return
+	}
+	pub := store.Published{OutDir: j.OutDir, Top: topOf(j.RelDir)}
+	for _, x := range jobs {
+		path, ok := resultOf(x)
+		if !ok {
+			return // a file has no result (failed, cancelled, skipped, or still to do): the original stands
+		}
+		rel, err := filepath.Rel(x.OutDir, path)
+		if err != nil {
+			return
+		}
+		pub.Files = append(pub.Files, filepath.ToSlash(rel))
+	}
+	if err := m.st.SetPublished(j.ClientKind, j.ClientID, j.ItemID, pub); err != nil {
+		log.Printf("manual job %d: could not note where the results are: %v", j.ID, err)
+	}
+}
+
+// RemoveDownload stops the jobs of a download and deletes the folder of its results. It says whether the
+// download had finished results.
+func (m *Manager) RemoveDownload(kind, clientID, itemID string) (bool, error) {
+	jobs, err := m.st.ListAutoJobs(kind, clientID, itemID)
+	if err != nil {
+		return false, err
+	}
+	for _, j := range jobs {
+		if j.Status == store.JobQueued || j.Status == store.JobRunning {
+			_ = m.Cancel(j.ID)
+		}
+	}
+	folders := map[string]bool{}
+	for _, j := range jobs {
+		if top := topOf(j.RelDir); top != "" && j.OutDir != "" {
+			folders[filepath.Join(j.OutDir, top)] = true
+		}
+	}
+	pub, published, err := m.st.GetPublished(kind, clientID, itemID)
+	if err != nil {
+		return false, err
+	}
+	if published && pub.OutDir != "" && pub.Top != "" {
+		folders[filepath.Join(pub.OutDir, pub.Top)] = true
+	}
+	for dir := range folders {
+		if err := os.RemoveAll(dir); err != nil {
+			return published, err
+		}
+	}
+	return published, nil
 }
 
 // Cancel stops a queued or running job.

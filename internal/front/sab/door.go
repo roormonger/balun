@@ -146,7 +146,20 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 		http.Error(w, "backend not configured: "+err.Error(), http.StatusServiceUnavailable)
 		return "backend: " + err.Error()
 	}
-	resp, err := cl.Forward(r.Context(), r.Method, r.URL.Query(), r.Header, body)
+	query := r.URL.Query()
+	if d.rep != nil && d.rep.On() {
+		cid := id
+		if cid == "" {
+			cid = d.prov.DefaultID()
+		}
+		// Removing the results that were imported is not removing the real download.
+		var rest bool
+		if query, rest = d.withoutOurs(query, cid); !rest {
+			writeJSON(w, http.StatusOK, `{"status": true}`)
+			return "removed the results; the real download is kept"
+		}
+	}
+	resp, err := cl.Forward(r.Context(), r.Method, query, r.Header, body)
 	if err != nil {
 		http.Error(w, "backend error: "+err.Error(), http.StatusBadGateway)
 		return "backend error: " + frontutil.Truncate(err.Error(), 120)

@@ -5,6 +5,7 @@
 package report
 
 import (
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -18,11 +19,21 @@ type Item struct {
 	Active   bool    // a job is waiting or running
 	Failed   bool    // a job failed
 	Progress float64 // 0..1, the size-weighted mean of its jobs
+
+	// Published is set when every file of the download has its result: the results are in the
+	// folder Top of OutDir (as this app sees it), and Files lists them relative to OutDir.
+	Published bool
+	OutDir    string
+	Top       string
+	Files     []string
 }
 
-// Jobs looks up the jobs of a download (the job manager).
+// Jobs looks up and removes the jobs of a download (the job manager).
 type Jobs interface {
 	Item(kind, clientID, itemID string) Item
+	// RemoveDownload stops the jobs of a download and deletes its results. It says whether the download
+	// had finished results (which are all there is to remove: the real download stays as it is).
+	RemoveDownload(kind, clientID, itemID string) (published bool, err error)
 }
 
 // Mode is what to report for a download.
@@ -37,13 +48,26 @@ const (
 	Processing
 	// Failed reports a download whose transcode failed, when the engine is set to hold those.
 	Failed
+	// Published reports a finished transcode: the download is complete, and its files are the results.
+	Published
+	// Hide leaves out a download that the connected app already removed.
+	Hide
 )
 
 // Decision is what to tell the connected app about one download.
 type Decision struct {
 	Mode     Mode
 	Progress float64 // 0..1, for Downloading and Processing
+	// For Published, as the connected app sees the folders: the output folder, the download's
+	// folder in it, and the result files relative to the output folder.
+	SaveDir    string
+	ContentDir string
+	Files      []string
+	root       string // the output folder as this app sees it (for sizes)
 }
+
+// Root is the output folder the results are in, as this app sees it.
+func (d Decision) Root() string { return d.root }
 
 // Reporter makes the decisions.
 type Reporter struct {
@@ -98,6 +122,9 @@ func (r *Reporter) Decide(kind, clientID, itemID, category string, realProgress 
 	if !r.On() || !r.Watches(category, kind == "sab") {
 		return Decision{Mode: Pass}
 	}
+	if hidden, err := r.st.Hidden(kind, clientID, itemID); err == nil && hidden {
+		return Decision{Mode: Hide}
+	}
 	eng := r.cfg.Engine()
 	share := eng.Progress.DownloadShare
 	key := kind + "|" + clientID + "|" + itemID
@@ -121,8 +148,68 @@ func (r *Reporter) Decide(kind, clientID, itemID, category string, realProgress 
 		return Decision{Mode: Processing, Progress: r.monotonic(key, p)}
 	case it.Failed && eng.Queue.FailurePolicy == "fail_closed":
 		return Decision{Mode: Failed}
+	case it.Published:
+		return r.published(category, kind == "sab", it)
 	}
 	return Decision{Mode: Pass}
+}
+
+// published says where the results are, in the connected app's view: the "as Sonarr or Radarr sees
+// it" output folder of the download's profile when it has one, else the folder the results are
+// really in. With no category (a request that does not say), the profile is found by its output folder.
+func (r *Reporter) published(category string, sab bool, it Item) Decision {
+	base := it.OutDir
+	for _, p := range r.cfg.Profiles() {
+		c := p.Category
+		if sab {
+			c = p.SabCategory
+		}
+		match := (category != "" && c == category) || (category == "" && filepath.Clean(p.Paths.OutputDir) == filepath.Clean(it.OutDir))
+		if match && p.Paths.ReportedOutputDir != "" {
+			base = p.Paths.ReportedOutputDir
+			break
+		}
+	}
+	base = strings.TrimRight(strings.ReplaceAll(base, "\\", "/"), "/")
+	return Decision{Mode: Published, Progress: 1, SaveDir: base, ContentDir: base + "/" + it.Top, Files: it.Files, root: it.OutDir}
+}
+
+// Results says where the finished results of a download are, for a request that asks about a
+// download without saying its category. It is false until the transcode is done, and once the
+// connected app has removed the download.
+func (r *Reporter) Results(kind, clientID, itemID string) (Decision, bool) {
+	if !r.On() {
+		return Decision{}, false
+	}
+	if hidden, err := r.st.Hidden(kind, clientID, itemID); err != nil || hidden {
+		return Decision{}, false
+	}
+	it := r.jobs.Item(kind, clientID, itemID)
+	if !it.Known || it.Active || !it.Published {
+		return Decision{}, false
+	}
+	return r.published("", kind == "sab", it), true
+}
+
+// Remove handles the connected app asking to delete a download. If the download was transcoded,
+// its jobs are stopped and its results deleted, and it says the real download must be left alone
+// (true): the app is removing the results it imported, and the original keeps seeding. For any
+// other download it does only the cleanup and says false, so the delete goes on to the real client.
+func (r *Reporter) Remove(kind, clientID, itemID string) bool {
+	if !r.On() {
+		return false
+	}
+	if !r.jobs.Item(kind, clientID, itemID).Known {
+		return false
+	}
+	published, err := r.jobs.RemoveDownload(kind, clientID, itemID)
+	if err != nil {
+		return false
+	}
+	if published {
+		_ = r.st.Hide(kind, clientID, itemID)
+	}
+	return published
 }
 
 // QbitDone says whether a torrent has all its data and is in a state where the files can be read:
