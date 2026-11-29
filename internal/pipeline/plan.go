@@ -414,3 +414,87 @@ func SkipText(reason string) string {
 	}
 	return reason
 }
+
+// trackName is how a track is called in the log: its title, else its language.
+func trackName(title, lang string) string {
+	if strings.TrimSpace(title) != "" {
+		return title
+	}
+	if lang == "" {
+		return "und"
+	}
+	return lang
+}
+
+// Steps lists, in plain words and in the order ffmpeg does them, what is about to happen to each
+// track: what is removed, what is encoded and what is copied. It is for the job log.
+func (p Plan) Steps(info *ffmpeg.Info) []string {
+	var out []string
+	usedAudio, usedSub := map[int]bool{}, map[int]bool{}
+	for _, a := range p.Audio {
+		usedAudio[a.SrcIndex] = true
+	}
+	for _, s := range p.Subs {
+		usedSub[s.SrcIndex] = true
+	}
+
+	var dropped []string
+	for _, a := range info.Audio() {
+		if !usedAudio[a.Index] {
+			dropped = append(dropped, fmt.Sprintf("%s %d-channel %s", trackName(a.Title, a.Lang), a.Channels, a.Codec))
+		}
+	}
+	if len(dropped) > 0 {
+		out = append(out, fmt.Sprintf("removing %d audio track(s): %s", len(dropped), strings.Join(dropped, "; ")))
+	}
+	count, order := map[string]int{}, []string{}
+	total := 0
+	for _, s := range info.Subtitles() {
+		if usedSub[s.Index] {
+			continue
+		}
+		l := lang(s)
+		if count[l] == 0 {
+			order = append(order, l)
+		}
+		count[l]++
+		total++
+	}
+	if total > 0 {
+		parts := make([]string, len(order))
+		for i, l := range order {
+			parts[i] = fmt.Sprintf("%s ×%d", l, count[l])
+		}
+		out = append(out, fmt.Sprintf("removing %d subtitle track(s): %s", total, strings.Join(parts, ", ")))
+	}
+
+	v := p.Video
+	if v.Encode {
+		src := ""
+		if mv := info.MainVideo(); mv != nil {
+			src = fmt.Sprintf("%s %dx%d → ", mv.Codec, mv.Width, mv.Height)
+		}
+		out = append(out, "encoding video: "+src+codecLabel(v.Codec)+", "+v.Rate)
+	} else {
+		out = append(out, "copying video as it is")
+	}
+	for _, a := range p.Audio {
+		name := trackName(a.Title, a.Lang)
+		if a.Mode == AudioCopy {
+			out = append(out, fmt.Sprintf("copying audio: %s, %d-channel %s", name, a.Channels, a.Codec))
+		} else {
+			out = append(out, fmt.Sprintf("encoding audio: %s, %s %s %d kbps (from %d-channel %s)", name, a.OutLayout, outCodecLabel(a.OutCodec), a.BitrateK, a.Channels, a.Codec))
+		}
+	}
+	for _, s := range p.Subs {
+		how := "copying"
+		if s.Convert != "" {
+			how = "converting to " + s.Convert + ":"
+		}
+		out = append(out, fmt.Sprintf("%s subtitles: %s", how, lang(ffmpeg.Stream{Lang: s.Lang})))
+	}
+	if len(p.Attach) > 0 {
+		out = append(out, fmt.Sprintf("copying %d font attachment(s)", len(p.Attach)))
+	}
+	return out
+}

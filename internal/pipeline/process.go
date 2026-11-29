@@ -174,6 +174,13 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	}
 
 	dst := filepath.Join(req.JobDir, res.OutName)
+	totalFrames := 0.0
+	if v := info.MainVideo(); v != nil && v.FPS > 0 {
+		totalFrames = v.FPS * info.Duration
+	}
+	for _, l := range plan.Steps(info) {
+		req.log(store.LevelInfo, "encode", "%s", l)
+	}
 	encodeFrac := 0.92 // the encode fills this much of the bar, verification the rest
 	run := func(hw bool) error {
 		opt := req.Opt
@@ -182,7 +189,7 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		req.log(store.LevelInfo, "encode", "%s", quoteArgs("ffmpeg", args))
 		began := time.Now()
 		mark := 0.25
-		err := runFFmpeg(ctx, tools.FFmpeg, args, info.Duration, func(f float64) {
+		err := runFFmpeg(ctx, tools.FFmpeg, args, info.Duration, totalFrames, func(f float64) {
 			req.progress(f*encodeFrac, "encoding")
 			if f >= mark && mark < 1 {
 				el := time.Since(began)

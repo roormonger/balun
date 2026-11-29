@@ -64,9 +64,11 @@ type runError struct {
 func (e *runError) Error() string { return e.msg }
 
 // runFFmpeg runs ffmpeg with the given arguments (which must include "-progress pipe:1")
-// and reports the fraction done (0..1) while it runs, judged by the output timestamp
-// against durationSec. It stops when ctx is cancelled.
-func runFFmpeg(ctx context.Context, ffmpegPath string, args []string, durationSec float64, onProgress func(float64)) error {
+// and reports the fraction done (0..1) while it runs. It is judged by the output timestamp
+// against durationSec, and by the frames encoded against totalFrames (0 when unknown),
+// whichever is further: the timestamp can stand still for minutes while the muxer waits for a
+// sparse stream (many subtitle tracks), but the frame count keeps moving. It stops when ctx is cancelled.
+func runFFmpeg(ctx context.Context, ffmpegPath string, args []string, durationSec, totalFrames float64, onProgress func(float64)) error {
 	name, full := lowPriority(ffmpegPath, args)
 	cmd := exec.CommandContext(ctx, name, full...)
 	stderr := &tailBuffer{}
@@ -82,15 +84,25 @@ func runFFmpeg(ctx context.Context, ffmpegPath string, args []string, durationSe
 		return err
 	}
 	sc := bufio.NewScanner(stdout)
+	best := 0.0
+	report := func(f float64) {
+		if f > 1 {
+			f = 1
+		}
+		if f > best && onProgress != nil {
+			best = f
+			onProgress(f)
+		}
+	}
 	for sc.Scan() {
 		line := sc.Text()
-		if v, ok := strings.CutPrefix(line, "out_time_us="); ok && durationSec > 0 && onProgress != nil {
+		if v, ok := strings.CutPrefix(line, "out_time_us="); ok && durationSec > 0 {
 			if us, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && us >= 0 {
-				f := float64(us) / 1e6 / durationSec
-				if f > 1 {
-					f = 1
-				}
-				onProgress(f)
+				report(float64(us) / 1e6 / durationSec)
+			}
+		} else if v, ok := strings.CutPrefix(line, "frame="); ok && totalFrames > 0 {
+			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n >= 0 {
+				report(float64(n) / totalFrames)
 			}
 		}
 	}

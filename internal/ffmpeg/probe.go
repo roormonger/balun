@@ -11,29 +11,30 @@ import (
 
 // Stream is one track of a media file.
 type Stream struct {
-	Index          int    `json:"index"`
-	Type           string `json:"type"` // video | audio | subtitle | attachment | data
-	Codec          string `json:"codec"`
-	Profile        string `json:"profile,omitempty"`
-	Width          int    `json:"width,omitempty"`
-	Height         int    `json:"height,omitempty"`
-	PixFmt         string `json:"pixFmt,omitempty"`
-	BitDepth       int    `json:"bitDepth,omitempty"`
-	ColorTransfer  string `json:"colorTransfer,omitempty"`
-	ColorPrimaries string `json:"colorPrimaries,omitempty"`
-	ColorSpace     string `json:"colorSpace,omitempty"`
-	BitRate        int64  `json:"bitRate,omitempty"`
-	Channels       int    `json:"channels,omitempty"`
-	Layout         string `json:"layout,omitempty"`
-	Lang           string `json:"lang,omitempty"`
-	Title          string `json:"title,omitempty"`
-	Default        bool   `json:"default,omitempty"`
-	Forced         bool   `json:"forced,omitempty"`
-	MimeType       string `json:"mimeType,omitempty"` // attachments: font/ttf, image/jpeg, ...
-	CoverArt       bool   `json:"coverArt,omitempty"` // a picture stored as a video stream
-	DolbyVision    bool   `json:"dolbyVision,omitempty"`
-	Interlaced     bool   `json:"interlaced,omitempty"`
-	Comment        bool   `json:"comment,omitempty"` // flagged as a commentary track
+	Index          int     `json:"index"`
+	Type           string  `json:"type"` // video | audio | subtitle | attachment | data
+	Codec          string  `json:"codec"`
+	Profile        string  `json:"profile,omitempty"`
+	Width          int     `json:"width,omitempty"`
+	Height         int     `json:"height,omitempty"`
+	PixFmt         string  `json:"pixFmt,omitempty"`
+	BitDepth       int     `json:"bitDepth,omitempty"`
+	ColorTransfer  string  `json:"colorTransfer,omitempty"`
+	ColorPrimaries string  `json:"colorPrimaries,omitempty"`
+	ColorSpace     string  `json:"colorSpace,omitempty"`
+	BitRate        int64   `json:"bitRate,omitempty"`
+	Channels       int     `json:"channels,omitempty"`
+	Layout         string  `json:"layout,omitempty"`
+	Lang           string  `json:"lang,omitempty"`
+	Title          string  `json:"title,omitempty"`
+	Default        bool    `json:"default,omitempty"`
+	Forced         bool    `json:"forced,omitempty"`
+	MimeType       string  `json:"mimeType,omitempty"` // attachments: font/ttf, image/jpeg, ...
+	CoverArt       bool    `json:"coverArt,omitempty"` // a picture stored as a video stream
+	DolbyVision    bool    `json:"dolbyVision,omitempty"`
+	Interlaced     bool    `json:"interlaced,omitempty"`
+	Comment        bool    `json:"comment,omitempty"` // flagged as a commentary track
+	FPS            float64 `json:"fps,omitempty"`     // video: average frames per second
 }
 
 // Info is what ffprobe found in a file.
@@ -89,6 +90,7 @@ type rawProbe struct {
 		ColorPrimaries string            `json:"color_primaries"`
 		ColorSpace     string            `json:"color_space"`
 		BitRate        string            `json:"bit_rate"`
+		AvgFrameRate   string            `json:"avg_frame_rate"`
 		Channels       int               `json:"channels"`
 		ChannelLayout  string            `json:"channel_layout"`
 		Tags           map[string]string `json:"tags"`
@@ -131,6 +133,7 @@ func ParseProbe(data []byte) (*Info, error) {
 			Interlaced: oneOfStr(rs.FieldOrder, "tt", "bb", "tb", "bt"),
 		}
 		s.BitRate, _ = strconv.ParseInt(rs.BitRate, 10, 64)
+		s.FPS = parseRate(rs.AvgFrameRate)
 		if s.Type == "video" {
 			s.BitDepth = bitDepth(rs.BitsPerRaw, rs.PixFmt)
 		}
@@ -177,4 +180,21 @@ func oneOfStr(v string, allowed ...string) bool {
 		}
 	}
 	return false
+}
+
+// parseRate reads a frame rate such as "24000/1001" or "25" (0 when unknown, like "0/0").
+func parseRate(v string) float64 {
+	num, den, found := strings.Cut(strings.TrimSpace(v), "/")
+	n, err := strconv.ParseFloat(num, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	if !found {
+		return n
+	}
+	d, err := strconv.ParseFloat(den, 64)
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return n / d
 }
