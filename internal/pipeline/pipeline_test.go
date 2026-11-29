@@ -35,17 +35,38 @@ func audio(codec, lang string, ch int, layout string) ffmpeg.Stream {
 }
 
 func TestOutputName(t *testing.T) {
+	// The default profile encodes on the GPU, which release names call H.265, not x265.
 	for in, want := range map[string]string{
-		"/d/Movie.2024.1080p.BluRay.x264-GRP.mkv":  "Movie.2024.1080p.BluRay.x265-GRP.mkv",
-		"/d/Movie.2024.1080p.WEB-DL.H.264-GRP.mp4": "Movie.2024.1080p.WEB-DL.x265-GRP.mkv",
-		"/d/Movie.2024.AVC.REMUX-GRP.mkv":          "Movie.2024.x265.REMUX-GRP.mkv",
-		"/d/Movie.2024.1080p.WEB-GRP.mkv":          "Movie.2024.1080p.WEB.x265-GRP.mkv",
-		"/d/Plain Name.avi":                        "Plain Name.x265.mkv",
-		"/d/Movie.2024.2160p.x265-GRP.mkv":         "Movie.2024.2160p.x265-GRP.mkv",
+		"/d/Movie.2024.1080p.BluRay.x264-GRP.mkv":  "Movie.2024.1080p.BluRay.H.265-GRP.mkv",
+		"/d/Movie.2024.1080p.WEB-DL.H.264-GRP.mp4": "Movie.2024.1080p.WEB-DL.H.265-GRP.mkv",
+		"/d/Movie.2024.AVC.REMUX-GRP.mkv":          "Movie.2024.H.265.REMUX-GRP.mkv",
+		"/d/Movie.2024.1080p.WEB-GRP.mkv":          "Movie.2024.1080p.WEB.H.265-GRP.mkv",
+		"/d/Plain Name.avi":                        "Plain Name.H.265.mkv",
+		"/d/Movie.2024.2160p.x265-GRP.mkv":         "Movie.2024.2160p.H.265-GRP.mkv",
 		"/d/Movie.2024.HEVC-GRP.mkv":               "Movie.2024.HEVC-GRP.mkv",
+		"/d/Movie.2024.H265-GRP.mkv":               "Movie.2024.H265-GRP.mkv",
 	} {
 		if got := OutputName(in, config.DefaultProfile().Video); got != want {
 			t.Errorf("OutputName(%s) = %q, want %q", in, got, want)
+		}
+	}
+	// The CPU encoders are the ones that say x265 and x264.
+	cpu := withEncoder("libx265").Video
+	for in, want := range map[string]string{
+		"/d/Movie.2024.1080p.BluRay.x264-GRP.mkv": "Movie.2024.1080p.BluRay.x265-GRP.mkv",
+		"/d/Movie.2024.1080p.WEB-GRP.mkv":         "Movie.2024.1080p.WEB.x265-GRP.mkv",
+	} {
+		if got := OutputName(in, cpu); got != want {
+			t.Errorf("CPU OutputName(%s) = %q, want %q", in, got, want)
+		}
+	}
+	gpu264 := withEncoder("h264_nvenc").Video
+	for in, want := range map[string]string{
+		"/d/Movie.2024.x264-GRP.mkv": "Movie.2024.H.264-GRP.mkv",
+		"/d/Movie.2024.WEB-GRP.mkv":  "Movie.2024.WEB.H.264-GRP.mkv",
+	} {
+		if got := OutputName(in, gpu264); got != want {
+			t.Errorf("GPU H.264 OutputName(%s) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -329,7 +350,7 @@ func TestProcessEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
-	if res.Skipped || res.OutName != "Test.Movie.2024.1080p.BluRay.x265-GRP.mkv" || res.OutSize == 0 || res.OutSize >= res.SrcSize {
+	if res.Skipped || res.OutName != "Test.Movie.2024.1080p.BluRay.H.265-GRP.mkv" || res.OutSize == 0 || res.OutSize >= res.SrcSize {
 		t.Fatalf("result: %+v", res)
 	}
 	if strings.Join(stages, ",") != "probing,encoding,verifying,done" || last != 1 {

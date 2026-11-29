@@ -171,8 +171,8 @@ func TestOutputModeMirrorsFolderStructure(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		filepath.Join(out, "Show", "Season 1", "Show.S01E01.1080p.x265-GRP.mkv"),
-		filepath.Join(out, "Show", "Show.Special.x265-GRP.mkv"),
+		filepath.Join(out, "Show", "Season 1", "Show.S01E01.1080p.H.265-GRP.mkv"),
+		filepath.Join(out, "Show", "Show.Special.H.265-GRP.mkv"),
 	} {
 		if _, err := os.Stat(want); err != nil {
 			t.Fatalf("missing output %s", want)
@@ -245,7 +245,7 @@ func TestReplaceModeReplacesTheOriginal(t *testing.T) {
 	if _, err := os.Stat(src); err == nil {
 		t.Fatal("the original is still there")
 	}
-	newPath := filepath.Join(dir, "Movie.2024.1080p.x265-GRP.mkv")
+	newPath := filepath.Join(dir, "Movie.2024.1080p.H.265-GRP.mkv")
 	after, err := os.Stat(newPath)
 	if err != nil || after.Size() >= before.Size() {
 		t.Fatalf("replacement: %v", err)

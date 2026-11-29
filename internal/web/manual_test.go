@@ -112,7 +112,7 @@ func TestManualJobsThroughTheAPI(t *testing.T) {
 	if job["status"] != "done" || job["progress"] != float64(1) || job["profileName"] != "Movies" {
 		t.Fatalf("job: %v", job)
 	}
-	if _, err := os.Stat(filepath.Join(root, "out", "Pack", "CD1", "Pack.Part1.x265-G.mkv")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "out", "Pack", "CD1", "Pack.Part1.H.265-G.mkv")); err != nil {
 		t.Fatalf("the result is not where the folder structure says: %v", err)
 	}
 
