@@ -27,6 +27,12 @@ type SeedingChoice struct {
 	DeleteFiles bool `json:"delete_files"`
 }
 
+// PathPair says that a folder the downloader reports (Theirs) is the folder Ours for HolyArrs.
+type PathPair struct {
+	Theirs string `json:"theirs"`
+	Ours   string `json:"ours"`
+}
+
 // DownloaderInput is what is sent to create or change a downloader. Every field is
 // always sent, so an update leaves HolyArrs with exactly these settings.
 type DownloaderInput struct {
@@ -41,6 +47,7 @@ type DownloaderInput struct {
 	Writable      bool           `json:"writable"`
 	ClearFinished bool           `json:"clear_finished"`
 	OwnOnly       bool           `json:"own_only"`
+	PathMap       []PathPair     `json:"path_map"`
 	AfterSeeding  *SeedingChoice `json:"after_seeding,omitempty"`
 }
 

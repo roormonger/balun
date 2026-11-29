@@ -89,6 +89,25 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 		t.Fatalf("qbit body: %v", q)
 	}
 
+	// the folder pair, name and priority are sent as given; without a pair the map is empty
+	if pm, ok := q["path_map"].([]any); !ok || len(pm) != 0 {
+		t.Fatalf("no pair: %v", q["path_map"])
+	}
+	code, out = call(t, "POST", api+"/holyarrs/downloader", map[string]any{"kind": "qbit", "url": "http://balun:8080/qbit", "category": "movies", "apply": true,
+		"name": "Balun transcoder", "priority": 5, "theirPath": "/transcoded/", "ourPath": "/downloads"})
+	if code != 200 || out["action"] != "update" || len(f.Downloaders) != 2 {
+		t.Fatalf("named: %d %v", code, out["_raw"])
+	}
+	n := f.Bodies[len(f.Bodies)-1]
+	pm, _ := n["path_map"].([]any)
+	pair, _ := pm[0].(map[string]any)
+	if n["name"] != "Balun transcoder" || n["priority"] != float64(5) || len(pm) != 1 || pair["theirs"] != "/transcoded" || pair["ours"] != "/downloads" {
+		t.Fatalf("named body: %v", n)
+	}
+	if code, _ = call(t, "POST", api+"/holyarrs/downloader", map[string]any{"kind": "qbit", "url": "http://balun:8080/qbit", "category": "movies", "theirPath": "/transcoded"}); code != 400 {
+		t.Fatalf("half a pair: %d", code)
+	}
+
 	// HolyArrs refusing the key is explained in plain words
 	f.ForbidRoutes["/downloaders"] = true
 	if code, out = call(t, "POST", api+"/holyarrs/downloader", form); code != 502 || !strings.Contains(out["_raw"].(string), "listing downloaders") {

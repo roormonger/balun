@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"balun/internal/config"
@@ -227,7 +228,11 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		return err
 	}
 	started := time.Now()
-	res.UsedHWDecode = plan.Video.Encode && useCUDA(req.Profile, req.Opt)
+	srcCodec := ""
+	if v := info.MainVideo(); v != nil {
+		srcCodec = v.Codec
+	}
+	res.UsedHWDecode = plan.Video.Encode && useCUDA(req.Profile, req.Opt) && !cudaFailed(srcCodec)
 	encID, standIn := effectiveEncoder(req.Profile, req.Opt)
 	switch {
 	case !plan.Video.Encode:
@@ -241,8 +246,11 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	}
 	req.progress(0, "encoding")
 	err = run(res.UsedHWDecode)
-	if err != nil && res.UsedHWDecode && ctx.Err() == nil && time.Since(started) < 90*time.Second {
-		// CUDA decoding fails on some sources (old codecs, odd 10-bit): try software decoding once.
+	if err != nil && res.UsedHWDecode && ctx.Err() == nil {
+		// CUDA decoding fails on some sources (a codec the card cannot decode, odd 10-bit), and
+		// sometimes only after ffmpeg has gone through the whole file: try software decoding once,
+		// and do not try CUDA again for this codec.
+		noteCUDAFailed(srcCodec)
 		req.log(store.LevelWarn, "encode", "CUDA decoding failed after %s: %v", time.Since(started).Round(time.Second), err)
 		req.log(store.LevelWarn, "encode", "trying again with software decoding")
 		_ = os.Remove(dst)
@@ -326,4 +334,25 @@ func savedText(src, out int64) string {
 		return fmt.Sprintf("%d%% smaller", pct)
 	}
 	return fmt.Sprintf("%d%% larger", -pct)
+}
+
+// codecs the GPU failed to decode in this run; CUDA is not tried for them again.
+var (
+	cudaMu  sync.Mutex
+	cudaBad = map[string]bool{}
+)
+
+func cudaFailed(codec string) bool {
+	cudaMu.Lock()
+	defer cudaMu.Unlock()
+	return codec != "" && cudaBad[codec]
+}
+
+func noteCUDAFailed(codec string) {
+	if codec == "" {
+		return
+	}
+	cudaMu.Lock()
+	cudaBad[codec] = true
+	cudaMu.Unlock()
 }

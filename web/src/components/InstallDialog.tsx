@@ -9,7 +9,9 @@ export const APP_LABEL: Record<AppKind, string> = { sonarr: 'Sonarr', radarr: 'R
 type Kind = 'qbit' | 'sab'
 
 // Adds this app to Sonarr, Radarr or HolyArrs as a download client, or updates it if it is already
-// there. First shows what would be sent (never a secret), and sends it only after a second press.
+// there. Everything that is sent (except the key) is a field here, and one press sends it.
+const addressKey = 'balun.installAddress'
+
 export function InstallDialog({
   app,
   clients,
@@ -28,34 +30,50 @@ export function InstallDialog({
   const mine = clients.clients.filter((c) => c.kind === kind && c.enabled)
   const [clientId, setClientId] = useState('')
   const chosenClient = mine.some((c) => c.id === clientId) ? clientId : (mine[0]?.id ?? '')
+  const chosenName = mine.find((c) => c.id === chosenClient)?.name ?? (kind === 'qbit' ? 'qBittorrent' : 'SABnzbd')
   const cats = Array.from(
     new Set((profiles.data?.profiles ?? []).map((p) => (kind === 'qbit' ? p.category : p.sabCategory)).filter((c) => c !== '')),
   )
-  const [url, setUrl] = useState(defaultUrl)
+  // The address used last time is remembered: the port Docker published cannot be seen from in here.
+  const [url, setUrl] = useState(() => localStorage.getItem(addressKey) || defaultUrl)
   const [category, setCategory] = useState('')
-  const [plan, setPlan] = useState<InstallResult | null>(null)
+  const [name, setName] = useState('')
+  const [priority, setPriority] = useState('1')
+  // What Balun reports, and the same folder as HolyArrs has it: the usual Docker mounts.
+  const [theirPath, setTheirPath] = useState('/transcoded')
+  const [ourPath, setOurPath] = useState('/downloads')
   const [done, setDone] = useState<InstallResult | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const chosen = category && (cats.length === 0 || cats.includes(category)) ? category : cats[0] || ''
+  const nameText = name || `Balun (${chosenName})`
 
-  async function call(apply: boolean) {
+  async function send() {
     setBusy(true)
     setError('')
     try {
-      const r = await api<InstallResult>('POST', `/apps/${app.kind}/${app.id}/downloader`, { kind, clientId: chosenClient, url, category: chosen, apply })
-      if (apply) setDone(r)
-      else setPlan(r)
+      const r = await api<InstallResult>('POST', `/apps/${app.kind}/${app.id}/downloader`, {
+        kind,
+        clientId: chosenClient,
+        url,
+        category: chosen,
+        name,
+        priority: Number(priority) || 1,
+        theirPath,
+        ourPath,
+        apply: true,
+      })
+      localStorage.setItem(addressKey, url)
+      setDone(r)
     } catch (e) {
       setError(errMsg(e))
     } finally {
       setBusy(false)
     }
   }
-  // Changing a field drops the review: what is sent must be what was shown.
+  // Changing a field starts over: the result shown is for what was sent.
   const edit = (f: () => void) => {
     f()
-    setPlan(null)
     setDone(null)
     setError('')
   }
@@ -67,7 +85,7 @@ export function InstallDialog({
           <Modal.CloseTrigger />
           <Modal.Header>
             <Modal.Heading>Install in {label}</Modal.Heading>
-            <p className="mt-1 text-sm text-muted">Adds Balun to {label} as a download client, or updates it if it is already there.</p>
+            <p className="mt-1 text-sm text-muted">Adds Balun to {label} as a download client, or updates it if it is already there. The sign-in details are filled in for you.</p>
           </Modal.Header>
           <Modal.Body className="flex flex-col gap-4 p-6">
             <Pick
@@ -90,10 +108,17 @@ export function InstallDialog({
             {mine.length === 0 && (
               <p className="text-xs text-warning">No {kind === 'qbit' ? 'qBittorrent' : 'SABnzbd'} is set up under Download clients yet. {label} can still be pointed at Balun, but nothing will answer until you add one.</p>
             )}
+            <TextField value={name} onChange={(v) => edit(() => setName(v))}>
+              <Label>Name in {label}</Label>
+              <Input variant="secondary" placeholder={nameText} />
+            </TextField>
             <TextField value={url} onChange={(v) => edit(() => setUrl(v))}>
               <Label>Address {label} uses to reach Balun</Label>
               <Input variant="secondary" />
-              <p className="text-xs text-muted">From {label}&apos;s side, not your browser&apos;s: in Docker, the container name (http://balun:8081).</p>
+              <p className="text-xs text-muted">
+                From {label}&apos;s side, not your browser&apos;s. On the same Docker network that is the container name and the port inside it
+                (http://balun:8081); from outside it is this machine and the port Docker published for 8081, which Balun cannot see.
+              </p>
             </TextField>
             {cats.length > 0 ? (
               <Pick label="Category" value={chosen} options={cats.map((c) => ({ id: c, label: c }))} onChange={(v) => edit(() => setCategory(v))} />
@@ -104,25 +129,23 @@ export function InstallDialog({
                 <p className="text-xs text-muted">No profile has a {kind === 'qbit' ? 'torrent' : 'usenet'} category yet. Type the one {label} should use.</p>
               </TextField>
             )}
-            {plan && !done && (
-              <div className="flex flex-col gap-1 rounded-lg bg-default p-3 text-sm">
-                <span className="font-medium">
-                  {plan.action === 'update' ? 'Will update the download client' : 'Will add a download client'} “{plan.sent.name}”
-                </span>
-                <span className="text-muted">
-                  {plan.sent.url} · category {plan.sent.category} · priority {plan.sent.priority}
-                </span>
-                <span className="text-muted">
-                  Signs in with {plan.sent.signIn}
-                  {plan.sent.extra && ` · ${plan.sent.extra}`}
-                </span>
-                {plan.existing && (
-                  <span className="text-muted">
-                    Now in {label}: {plan.existing.url} · category {plan.existing.category || 'none'}
-                  </span>
-                )}
-              </div>
-            )}
+            <div className="grid grid-cols-2 gap-3">
+              <TextField value={theirPath} onChange={(v) => edit(() => setTheirPath(v))}>
+                <Label>Balun&apos;s folder</Label>
+                <Input variant="secondary" placeholder="/transcoded" />
+              </TextField>
+              <TextField value={ourPath} onChange={(v) => edit(() => setOurPath(v))}>
+                <Label>{label}&apos;s folder</Label>
+                <Input variant="secondary" placeholder="/downloads" />
+              </TextField>
+              <p className="col-span-2 -mt-1 text-xs text-muted">
+                The same folder as each app sees it, so {label} finds the transcoded files. Leave both empty if the paths already match.
+              </p>
+            </div>
+            <TextField value={priority} onChange={(v) => edit(() => setPriority(v))} className="w-28">
+              <Label>Priority</Label>
+              <Input variant="secondary" inputMode="numeric" />
+            </TextField>
             {done && (
               <p className={'text-sm ' + (done.testOk ? 'text-success' : 'text-warning')}>
                 {done.action === 'update' ? 'Updated' : 'Added'} in {label}.{' '}
@@ -135,14 +158,9 @@ export function InstallDialog({
             <Button slot="close" variant="secondary">
               {done ? 'Close' : 'Cancel'}
             </Button>
-            {!done && !plan && (
-              <Button isPending={busy} isDisabled={!url || !chosen} onPress={() => call(false)}>
-                Review
-              </Button>
-            )}
-            {!done && plan && (
-              <Button isPending={busy} onPress={() => call(true)}>
-                {plan.action === 'update' ? `Update in ${label}` : `Add to ${label}`}
+            {!done && (
+              <Button isPending={busy} isDisabled={!url || !chosen} onPress={() => void send()}>
+                Install in {label}
               </Button>
             )}
           </Modal.Footer>

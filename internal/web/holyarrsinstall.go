@@ -16,7 +16,12 @@ type installForm struct {
 	URL      string `json:"url"`      // the address HolyArrs uses to reach this app
 	Category string `json:"category"` // the category HolyArrs sends downloads with
 	ClientID string `json:"clientId"` // the download client of this app to send to ("" is the first enabled one)
-	Apply    bool   `json:"apply"`    // false only shows what would be sent
+	Name     string `json:"name"`     // the downloader's name in HolyArrs ("" is "Balun (<client>)")
+	Priority int    `json:"priority"` // 1 to 50 (0 is 1)
+	// The folder this app reports (its results) and the same folder as HolyArrs sees it.
+	TheirPath string `json:"theirPath"`
+	OurPath   string `json:"ourPath"`
+	Apply     bool   `json:"apply"` // false only shows what would be sent
 }
 
 // installSent is what would be (or was) sent, without the secret.
@@ -55,6 +60,18 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 	var sent installSent
 	f.URL = strings.TrimRight(strings.TrimSpace(f.URL), "/")
 	f.Category = strings.TrimSpace(f.Category)
+	f.Name = strings.TrimSpace(f.Name)
+	f.TheirPath = strings.TrimRight(strings.TrimSpace(f.TheirPath), "/")
+	f.OurPath = strings.TrimRight(strings.TrimSpace(f.OurPath), "/")
+	if f.Priority == 0 {
+		f.Priority = 1
+	}
+	if f.Priority < 1 || f.Priority > 50 || len(f.Name) > 80 {
+		return in, sent, errors.New("the priority is 1 to 50 and the name at most 80 characters")
+	}
+	if (f.TheirPath == "") != (f.OurPath == "") {
+		return in, sent, errors.New("fill in both folders, or neither")
+	}
 	if u, err := url.Parse(f.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return in, sent, errors.New("enter the address HolyArrs uses to reach this app, such as http://balun:8080/qbit (no name or password in it)")
 	}
@@ -62,7 +79,7 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 		return in, sent, errors.New("choose a category (1 to 64 characters, no slashes)")
 	}
 	in = holyarrs.DownloaderInput{
-		URL: f.URL, Category: f.Category, Priority: 1,
+		URL: f.URL, Category: f.Category, Priority: f.Priority, PathMap: []holyarrs.PathPair{},
 		// This app sits on the local network, and HolyArrs may only write to what it may change.
 		AllowLocal: true, Writable: true, OwnOnly: true,
 	}
@@ -71,6 +88,9 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 		return in, sent, err
 	}
 	in.URL += base
+	if f.TheirPath != "" {
+		in.PathMap = []holyarrs.PathPair{{Theirs: f.TheirPath, Ours: f.OurPath}}
+	}
 	switch f.Kind {
 	case "qbit":
 		in.Name, in.Kind = "Balun ("+label+")", "qbittorrent"
@@ -95,6 +115,9 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 		sent.Extra = "Clear finished jobs: on"
 	default:
 		return in, sent, errors.New("kind must be qbit or sab")
+	}
+	if f.Name != "" {
+		in.Name = f.Name
 	}
 	sent.Name, sent.Kind, sent.URL, sent.Category = in.Name, in.Kind, in.URL, in.Category
 	sent.Priority, sent.Writable, sent.AllowLocal = in.Priority, in.Writable, in.AllowLocal

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 
@@ -84,6 +85,10 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 	v.Emulated.HasPassword, v.Emulated.HasAPIKey = cfg.Emulated.Password != "", cfg.Emulated.APIKey != ""
 	v.EmulatedSab.HasKey = cfg.EmulatedSab.APIKey != ""
 	v.Front.Port = s.backPort
+	if p := os.Getenv("BACKEND_PUBLIC_PORT"); p != "" {
+		// Docker publishes the backend port as another one: the apps outside the container use that.
+		v.Front.Port = p
+	}
 	v.Front.Host = r.Host
 	if h, _, err := net.SplitHostPort(r.Host); err == nil {
 		v.Front.Host = h
