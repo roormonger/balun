@@ -61,6 +61,10 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 	if strings.Contains(out["_raw"].(string), "sabkey123") {
 		t.Fatal("the answer must not carry the secret")
 	}
+	// the connection test is given the downloader's definition, not an empty body
+	if len(f.Tested) != 1 || f.Tested[0]["name"] != "Balun (SABnzbd)" || f.Tested[0]["kind"] != "sabnzbd" {
+		t.Fatalf("test body: %v", f.Tested)
+	}
 	b := f.Bodies[0]
 	if b["kind"] != "sabnzbd" || b["secret"] != "sabkey123" || b["category"] != "tv" || b["url"] != "http://balun:8080/sab" ||
 		b["clear_finished"] != true || b["writable"] != true || b["own_only"] != true || b["allow_local_network"] != true {

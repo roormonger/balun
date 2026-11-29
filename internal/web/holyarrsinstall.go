@@ -148,7 +148,7 @@ func (s *Server) installDownloader(w http.ResponseWriter, r *http.Request) {
 	res.Applied = true
 	if d.ID != 0 {
 		res.Tested = true
-		res.TestOK, res.TestMsg = c.TestDownloader(cx, d.ID)
+		res.TestOK, res.TestMsg = c.TestDownloader(cx, d.ID, in)
 	}
 	writeJSON(w, http.StatusOK, res)
 }

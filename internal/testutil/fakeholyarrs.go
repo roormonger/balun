@@ -24,7 +24,9 @@ type FakeHolyArrs struct {
 	// Bodies are the raw bodies received by POST and PUT /downloaders, newest last.
 	Downloaders []map[string]any
 	Bodies      []map[string]any
-	nextID      int64
+	// Tested are the bodies received by POST /downloaders/{id}/test.
+	Tested []map[string]any
+	nextID int64
 }
 
 // NewFakeHolyArrs starts a fake. base is "" or a URL base such as "/holyarrs".
@@ -120,6 +122,15 @@ func (f *FakeHolyArrs) downloaders(w http.ResponseWriter, r *http.Request, path 
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(d)
 	case strings.HasPrefix(path, "/downloaders/") && strings.HasSuffix(path, "/test") && r.Method == http.MethodPost:
+		// like HolyArrs: the body is the downloader's definition, and one without a name is refused
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if name, _ := in["name"].(string); name == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error": "give the Downloader a name of 1 to 80 characters"}`))
+			return true
+		}
+		f.Tested = append(f.Tested, in)
 		_, _ = w.Write([]byte(`{"ok": true, "message": "connected"}`))
 	case strings.HasPrefix(path, "/downloaders/") && r.Method == http.MethodPut:
 		var in map[string]any

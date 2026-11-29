@@ -157,7 +157,7 @@ At start the app hands its data folder (`/data`) to that user, then runs as that
 
 ## Automatic processing
 
-Under Profiles > Shared settings, "Finished downloads" can be set to "Transcode them as they finish". The app then checks every enabled qBittorrent and SABnzbd every few seconds. When a download in a profile's category has finished, one job is queued per video file in it, using that profile, and the result goes to the profile's output folder in a folder named after the download. These jobs show on the Dashboard as "Automatic" and go before manual ones in the queue.
+Under Profiles > Shared settings, "Automatic processing" can be set to "On: transcode downloads as they finish". The app then checks every enabled qBittorrent and SABnzbd every few seconds. When a download in a profile's category has finished, one job is queued per video file in it, using that profile, and the result goes to the profile's output folder in a folder named after the download. These jobs show on the Dashboard as "Automatic" and go before manual ones in the queue.
 
 - It is off by default. Turning it on does not touch what is already finished: the first time a category is watched, its finished downloads are marked as seen and skipped. Clearing finished jobs does not make a download run again.
 - A client that sees its folders under another path than this app needs a folder mapping (Settings > Download clients), or the files will not be found; the problem is written to the container log.

@@ -39,7 +39,7 @@ export default function Profiles() {
           <h1 className="text-xl font-semibold">Profiles</h1>
           <p className="text-sm text-muted">
             A profile is a set of transcode settings tied to a download category (a torrent one, a usenet one, or both). A job is
-            processed with the profile of the category it was downloaded with. Nothing uses the settings until the transcode pipeline is built.
+            processed with the profile of the category it was downloaded with.
           </p>
         </div>
         <Button onPress={() => openModal(null)}>Add profile</Button>
@@ -195,11 +195,11 @@ function SharedSettings({ view, onView }: { view: ProfilesView; onView: (v: Prof
         onChange={(v) => edit((c) => (c.queue.concurrency = v))}
       />
       <Pick
-        label="Finished downloads"
+        label="Automatic processing"
         value={e.autoProcess ? 'on' : 'off'}
         options={[
-          { id: 'off', label: 'Leave them alone (off)' },
-          { id: 'on', label: 'Transcode them as they finish' },
+          { id: 'off', label: 'Off: leave finished downloads alone' },
+          { id: 'on', label: 'On: transcode downloads as they finish' },
         ]}
         onChange={(v) => edit((c) => (c.autoProcess = v === 'on'))}
       />

@@ -131,9 +131,11 @@ func (c *Client) SaveDownloader(ctx context.Context, id int64, in DownloaderInpu
 	return d, nil
 }
 
-// TestDownloader asks HolyArrs to connect to a downloader, and says whether it could.
-func (c *Client) TestDownloader(ctx context.Context, id int64) (bool, string) {
-	status, body, err := c.send(ctx, http.MethodPost, fmt.Sprintf("/downloaders/%d/test", id), struct{}{})
+// TestDownloader asks HolyArrs to connect to a downloader, and says whether it could. The body is
+// the downloader's definition, as when saving it: HolyArrs checks it (an empty body is refused
+// with "give the Downloader a name") and its docs do not say that anything less is accepted.
+func (c *Client) TestDownloader(ctx context.Context, id int64, in DownloaderInput) (bool, string) {
+	status, body, err := c.send(ctx, http.MethodPost, fmt.Sprintf("/downloaders/%d/test", id), in)
 	if err != nil {
 		return false, err.Error()
 	}
