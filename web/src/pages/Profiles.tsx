@@ -7,7 +7,7 @@ import { Num, Pick, Section } from '../components/Form'
 import { FoldersResult } from '../components/PathChecks'
 import { ProfileModal } from '../components/ProfileModal'
 import { usePoll } from '../usePoll'
-import { ErrorAlert } from './Jobs'
+import { ErrorAlert } from './Dashboard'
 
 export default function Profiles() {
   const { data, error, setData } = usePoll<ProfilesView>('/profiles')

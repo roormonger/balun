@@ -170,6 +170,11 @@ func TestOutputModeMirrorsFolderStructure(t *testing.T) {
 			t.Fatalf("job details: %+v", j)
 		}
 	}
+	// the dashboard totals count both files
+	totals, err := e.st.Stats()
+	if err != nil || totals[store.StatFiles] != 2 || totals[store.StatBytesSaved] <= 0 {
+		t.Fatalf("totals after two jobs: %v %v", totals, err)
+	}
 	for _, want := range []string{
 		filepath.Join(out, "Show", "Season 1", "Show.S01E01.1080p.H.265-GRP.mkv"),
 		filepath.Join(out, "Show", "Show.Special.H.265-GRP.mkv"),
@@ -226,6 +231,14 @@ func TestOutputModeMirrorsFolderStructure(t *testing.T) {
 	}
 	if skipped != 2 {
 		t.Fatalf("second run: %+v", jobs[2:])
+	}
+
+	// the totals survive clearing the finished jobs, and skipped jobs add nothing
+	if _, err := e.m.ClearFinished(); err != nil {
+		t.Fatal(err)
+	}
+	if totals, err := e.st.Stats(); err != nil || totals[store.StatFiles] != 2 {
+		t.Fatalf("totals after clearing: %v %v", totals, err)
 	}
 }
 

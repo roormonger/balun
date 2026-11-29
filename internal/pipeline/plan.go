@@ -498,3 +498,66 @@ func (p Plan) Steps(info *ffmpeg.Info) []string {
 	}
 	return out
 }
+
+// Removed counts the audio and subtitle tracks of the source that the result leaves out.
+func (p Plan) Removed(info *ffmpeg.Info) (audio, subs int) {
+	used := map[int]bool{}
+	for _, a := range p.Audio {
+		used[a.SrcIndex] = true
+	}
+	audio = len(info.Audio()) - len(used)
+	subs = len(info.Subtitles()) - len(p.Subs)
+	if audio < 0 {
+		audio = 0
+	}
+	if subs < 0 {
+		subs = 0
+	}
+	return audio, subs
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// ShortSteps is Steps in a few words each, for the line under a job's progress bar. ffmpeg does
+// all of it in one pass, so these are what that pass is doing, not a sequence.
+func (p Plan) ShortSteps(info *ffmpeg.Info) []string {
+	var out []string
+	audio, subs := p.Removed(info)
+	if audio > 0 {
+		out = append(out, "Removing "+plural(audio, "audio track", "audio tracks"))
+	}
+	if subs > 0 {
+		out = append(out, "Removing "+plural(subs, "subtitle track", "subtitle tracks"))
+	}
+	if p.Video.Encode {
+		out = append(out, "Encoding video to "+codecLabel(p.Video.Codec))
+	} else {
+		out = append(out, "Copying video")
+	}
+	for _, a := range p.Audio {
+		name := trackName(a.Title, a.Lang)
+		if a.Mode == AudioCopy {
+			out = append(out, fmt.Sprintf("Copying audio: %s, %d-channel %s", name, a.Channels, a.Codec))
+		} else {
+			out = append(out, fmt.Sprintf("Encoding audio: %s", name))
+		}
+	}
+	convert := 0
+	for _, s := range p.Subs {
+		if s.Convert != "" {
+			convert++
+		}
+	}
+	if n := len(p.Subs) - convert; n > 0 {
+		out = append(out, "Copying "+plural(n, "subtitle track", "subtitle tracks"))
+	}
+	if convert > 0 {
+		out = append(out, "Converting "+plural(convert, "subtitle track", "subtitle tracks"))
+	}
+	return out
+}

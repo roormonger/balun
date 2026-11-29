@@ -16,7 +16,7 @@ const (
 	JobCancelled = "cancelled"
 )
 
-// ManualJob is one file queued by hand from the Jobs page.
+// ManualJob is one file queued by hand from the Dashboard.
 type ManualJob struct {
 	ID          int64  `json:"id"`
 	Batch       string `json:"batch"`   // jobs queued together share one
@@ -32,18 +32,21 @@ type ManualJob struct {
 	OutPath     string `json:"outPath"`
 	SrcSize     int64  `json:"srcSize"`
 	OutSize     int64  `json:"outSize"`
-	Created     int64  `json:"created"` // unix milliseconds
-	Started     int64  `json:"started"`
-	Finished    int64  `json:"finished"`
+	// Tracks the result no longer has.
+	AudioRemoved int   `json:"audioRemoved"`
+	SubsRemoved  int   `json:"subsRemoved"`
+	Created      int64 `json:"created"` // unix milliseconds
+	Started      int64 `json:"started"`
+	Finished     int64 `json:"finished"`
 }
 
 const manualCols = `id, batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status, note, plan,
-	out_path, src_size, out_size, created, started, finished`
+	out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed`
 
 func scanManual(sc interface{ Scan(...any) error }) (ManualJob, error) {
 	var j ManualJob
 	err := sc.Scan(&j.ID, &j.Batch, &j.SrcPath, &j.RelDir, &j.ProfileName, &j.ProfileJSON, &j.Mode, &j.OutDir, &j.Status,
-		&j.Note, &j.Plan, &j.OutPath, &j.SrcSize, &j.OutSize, &j.Created, &j.Started, &j.Finished)
+		&j.Note, &j.Plan, &j.OutPath, &j.SrcSize, &j.OutSize, &j.Created, &j.Started, &j.Finished, &j.AudioRemoved, &j.SubsRemoved)
 	return j, err
 }
 
@@ -56,9 +59,9 @@ func (s *Store) AddManualJob(j *ManualJob) error {
 		j.Status = JobQueued
 	}
 	res, err := s.db.Exec(`INSERT INTO manual_jobs(batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status,
-		note, plan, out_path, src_size, out_size, created, started, finished) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		note, plan, out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.Batch, j.SrcPath, j.RelDir, j.ProfileName, j.ProfileJSON, j.Mode, j.OutDir, j.Status,
-		j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Created, j.Started, j.Finished)
+		j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Created, j.Started, j.Finished, j.AudioRemoved, j.SubsRemoved)
 	if err != nil {
 		return err
 	}
@@ -68,8 +71,9 @@ func (s *Store) AddManualJob(j *ManualJob) error {
 
 // UpdateManualJob saves the changeable fields of a job.
 func (s *Store) UpdateManualJob(j ManualJob) error {
-	_, err := s.db.Exec(`UPDATE manual_jobs SET status=?, note=?, plan=?, out_path=?, src_size=?, out_size=?, started=?, finished=?
-		WHERE id=?`, j.Status, j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Started, j.Finished, j.ID)
+	_, err := s.db.Exec(`UPDATE manual_jobs SET status=?, note=?, plan=?, out_path=?, src_size=?, out_size=?, started=?, finished=?,
+		audio_removed=?, subs_removed=? WHERE id=?`, j.Status, j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Started, j.Finished,
+		j.AudioRemoved, j.SubsRemoved, j.ID)
 	return err
 }
 

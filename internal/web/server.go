@@ -75,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/secrets/reveal", s.revealSecretKey)
 	mux.HandleFunc("POST /api/secrets/reveal-all", s.revealAllSecrets)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
+	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/clients", s.clients)
 	mux.HandleFunc("POST /api/clients/{kind}/test", s.testClient)
 	mux.HandleFunc("PUT /api/clients/{kind}/{id}", s.saveClient)

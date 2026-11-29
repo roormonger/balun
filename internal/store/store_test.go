@@ -122,3 +122,20 @@ func TestPurgeJobEventsOldestFirstAndProtected(t *testing.T) {
 		t.Fatalf("stats: %+v", stats)
 	}
 }
+
+func TestStatsAddUp(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.Stats(); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	s.AddStats(map[string]int64{store.StatFiles: 1, store.StatBytesSaved: 500})
+	s.AddStats(map[string]int64{store.StatFiles: 1, store.StatBytesSaved: -100, store.StatSubsRemoved: 41})
+	got, _ := s.Stats()
+	if got[store.StatFiles] != 2 || got[store.StatBytesSaved] != 400 || got[store.StatSubsRemoved] != 41 || got[store.StatAudioRemoved] != 0 {
+		t.Fatalf("totals: %v", got)
+	}
+}

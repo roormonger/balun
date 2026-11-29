@@ -73,3 +73,31 @@ func TestStepsNameEveryTrack(t *testing.T) {
 		}
 	}
 }
+
+func TestShortStepsAndRemovedCounts(t *testing.T) {
+	info := &ffmpeg.Info{Streams: []ffmpeg.Stream{
+		{Index: 0, Type: "video", Codec: "h264"},
+		{Index: 1, Type: "audio", Codec: "eac3", Channels: 6, Lang: "eng"},
+		{Index: 2, Type: "audio", Codec: "ac3", Channels: 6, Lang: "fra"},
+		{Index: 3, Type: "subtitle", Codec: "subrip", Lang: "eng"},
+		{Index: 4, Type: "subtitle", Codec: "subrip", Lang: "fra"},
+		{Index: 5, Type: "subtitle", Codec: "mov_text", Lang: "spa"},
+	}}
+	plan := Plan{
+		Video: VideoPlan{Encode: true, Codec: config.CodecHEVC},
+		Audio: []AudioOut{
+			{SrcIndex: 1, Mode: AudioEncode, Title: "English Stereo (AAC)", Lang: "eng"},
+			{SrcIndex: 1, Mode: AudioCopy, Lang: "eng", Channels: 6, Codec: "eac3"},
+		},
+		Subs: []SubOut{{SrcIndex: 3, Lang: "eng"}, {SrcIndex: 5, Lang: "spa", Convert: "srt"}},
+	}
+	// the source audio track used twice counts once; the French track and subtitle are removed
+	if a, s := plan.Removed(info); a != 1 || s != 1 {
+		t.Fatalf("removed: %d audio, %d subtitles", a, s)
+	}
+	got := strings.Join(plan.ShortSteps(info), "|")
+	want := "Removing 1 audio track|Removing 1 subtitle track|Encoding video to HEVC|Encoding audio: English Stereo (AAC)|Copying audio: eng, 6-channel eac3|Copying 1 subtitle track|Converting 1 subtitle track"
+	if got != want {
+		t.Fatalf("steps:\n got %s\nwant %s", got, want)
+	}
+}

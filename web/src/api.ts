@@ -298,6 +298,18 @@ export interface ManualJob {
   progress: number
   stage: string
   plan: string[]
+  // What the running job is doing to each track.
+  steps: string[]
+  audioRemoved: number
+  subsRemoved: number
+}
+
+// The dashboard totals.
+export interface StatsResponse {
+  files: number
+  bytesSaved: number
+  audioRemoved: number
+  subsRemoved: number
 }
 
 export interface ManualJobsResponse {

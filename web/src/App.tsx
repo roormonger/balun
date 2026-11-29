@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes } from 'react-router'
 import { api, AUTH_REQUIRED_EVENT, type AuthStatus } from './api'
 import Health from './pages/Health'
-import Jobs from './pages/Jobs'
+import Dashboard from './pages/Dashboard'
 import logo from './assets/logo.png'
 import Login from './pages/Login'
 import Profiles from './pages/Profiles'
@@ -11,7 +11,7 @@ import RequestLog from './pages/RequestLog'
 import Settings from './pages/Settings'
 
 const links = [
-  { to: '/', label: 'Jobs', end: true },
+  { to: '/', label: 'Dashboard', end: true },
   { to: '/profiles', label: 'Profiles' },
   { to: '/log', label: 'Request log' },
   { to: '/health', label: 'Health' },
@@ -95,7 +95,7 @@ export default function App() {
       )}
       <main className="px-6 py-6">
         <Routes>
-          <Route path="/" element={<Jobs />} />
+          <Route path="/" element={<Dashboard />} />
           <Route path="/profiles" element={<Profiles />} />
           <Route path="/settings" element={<Settings onAuthChange={refresh} authRequired={status.required} />} />
           <Route path="/clients" element={<Navigate to="/settings" replace />} />

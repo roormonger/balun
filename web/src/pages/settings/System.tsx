@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { api, errMsg, type AuthStatus, type LogSettingsView, type SecretKeyStatus } from '../../api'
 import { Num } from '../../components/Form'
 import { usePoll } from '../../usePoll'
-import { ErrorAlert } from '../Jobs'
+import { ErrorAlert } from '../Dashboard'
 import { Heading, Mono, useRevealed } from './shared'
 
 export function SecurityCard({ onAuthChange }: { onAuthChange: () => void }) {

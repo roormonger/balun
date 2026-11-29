@@ -69,6 +69,14 @@ var migrations = []string{
 		created    INTEGER NOT NULL,
 		expires    INTEGER NOT NULL
 	);`,
+	// Totals for the dashboard. They are kept apart from the jobs, so clearing finished jobs does not
+	// reset them.
+	`CREATE TABLE stats (
+		name  TEXT PRIMARY KEY,
+		value INTEGER NOT NULL
+	);
+	ALTER TABLE manual_jobs ADD COLUMN audio_removed INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE manual_jobs ADD COLUMN subs_removed INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

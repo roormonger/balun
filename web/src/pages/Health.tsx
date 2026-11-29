@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Card, Chip, Spinner } from '@heroui/react'
 import { api, errMsg, type GpuReport, type HealthItem } from '../api'
 import { usePoll } from '../usePoll'
-import { ErrorAlert } from './Jobs'
+import { ErrorAlert } from './Dashboard'
 
 export default function Health() {
   const { data, error } = usePoll<{ items: HealthItem[] }>('/health', 10000)

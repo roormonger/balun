@@ -101,7 +101,7 @@ NVDEC. Outside Docker, set `FFMPEG_PATH` / `FFPROBE_PATH` if the programs are no
 
 ## Manual jobs
 
-The Jobs page has a Manual jobs section: pick files or folders, a profile and an output folder (or replace the originals) and the app transcodes them with the same pipeline as automated jobs. They share the "jobs at once" limit; automated jobs go first when a slot frees up. Handy for trying a profile on a real file.
+The Dashboard shows totals (files processed, space saved, audio and subtitle tracks removed), the active jobs, the queue and the completed jobs. Its "Add manual jobs" button lets you pick files or folders, a profile and an output folder (or replace the originals) and the app transcodes them with the same pipeline as automated jobs. They share the "jobs at once" limit; automated jobs go first when a slot frees up. Handy for trying a profile on a real file.
 
 On a development machine without an NVIDIA GPU, run with `ENCODER=software` to encode with libx265 instead (slow, but it exercises everything else). `HWDECODE=off` skips CUDA decoding.
 

@@ -2,7 +2,7 @@ import { Button, Card, Chip, Spinner, Table } from '@heroui/react'
 import { useState } from 'react'
 import type { RequestsResponse } from '../api'
 import { usePoll } from '../usePoll'
-import { ErrorAlert } from './Jobs'
+import { ErrorAlert } from './Dashboard'
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString()
 const ago = (iso: string) => {

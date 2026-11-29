@@ -127,3 +127,18 @@ func (s *Server) clearManual(w http.ResponseWriter, r *http.Request) {
 	}
 	s.listManual(w, r)
 }
+
+// stats returns the dashboard totals.
+func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
+	t, err := s.st.Stats()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{
+		"files":        t[store.StatFiles],
+		"bytesSaved":   t[store.StatBytesSaved],
+		"audioRemoved": t[store.StatAudioRemoved],
+		"subsRemoved":  t[store.StatSubsRemoved],
+	})
+}

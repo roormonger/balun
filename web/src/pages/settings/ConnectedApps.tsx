@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { api, errMsg, type AppKind, type ClientsView, type HolyArrsReport, type HolyArrsView } from '../../api'
 import { APP_LABEL, InstallDialog } from '../../components/InstallDialog'
 import { usePoll } from '../../usePoll'
-import { ErrorAlert } from '../Jobs'
+import { ErrorAlert } from '../Dashboard'
 import { useRevealed, useSecretField } from './shared'
 import { ConfirmRemove, Empty, ListCard, Row, TypePicker } from './ui'
 

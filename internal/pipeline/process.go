@@ -25,6 +25,8 @@ type Request struct {
 	Opt     Options
 	// OnProgress reports the overall fraction done (0..1) and the current stage.
 	OnProgress func(frac float64, stage string)
+	// OnSteps is called once the plan is made, with short lines saying what is done to each track.
+	OnSteps func(steps []string)
 	// Log receives the processing flow, one line at a time (optional). Levels are the
 	// store.Level* constants.
 	Log func(level, stage, msg string)
@@ -41,6 +43,8 @@ type Result struct {
 	Plan       Plan
 	// UsedHWDecode says whether the CUDA decoder was used (false after a fallback).
 	UsedHWDecode bool
+	// The tracks of the source that the result does not have.
+	AudioRemoved, SubsRemoved int
 }
 
 func (r Request) progress(f float64, stage string) {
@@ -141,6 +145,10 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		return res, err
 	}
 	res.Plan = plan
+	res.AudioRemoved, res.SubsRemoved = plan.Removed(info)
+	if req.OnSteps != nil && !plan.Skip {
+		req.OnSteps(plan.ShortSteps(info))
+	}
 	for _, l := range plan.Describe() {
 		req.log(store.LevelInfo, "plan", "%s", l)
 	}

@@ -56,6 +56,7 @@ type Manager struct {
 type liveState struct {
 	Progress float64
 	Stage    string
+	Steps    []string
 }
 
 // New creates a manager. Set ENCODER=software to encode with libx265 on a machine without
@@ -294,7 +295,7 @@ func (m *Manager) Scan(paths []string, profileID string) (ScanResult, error) {
 
 // ---- queueing ----------------------------------------------------------
 
-// EnqueueRequest is what the Jobs page sends.
+// EnqueueRequest is what the Dashboard sends.
 type EnqueueRequest struct {
 	Paths          []string `json:"paths"`
 	ProfileID      string   `json:"profileId"`
@@ -387,7 +388,16 @@ func (m *Manager) Enqueue(req EnqueueRequest) (EnqueueResult, error) {
 
 func (m *Manager) setLive(id int64, f float64, stage string) {
 	m.mu.Lock()
-	m.live[id] = liveState{f, stage}
+	l := m.live[id]
+	m.live[id] = liveState{Progress: f, Stage: stage, Steps: l.Steps}
+	m.mu.Unlock()
+}
+
+func (m *Manager) setSteps(id int64, steps []string) {
+	m.mu.Lock()
+	l := m.live[id]
+	l.Steps = steps
+	m.live[id] = l
 	m.mu.Unlock()
 }
 
@@ -470,6 +480,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 	res, err := pipeline.Process(ctx, m.tools, pipeline.Request{
 		Src: j.SrcPath, JobDir: jobDir, Profile: prof, Opt: m.opt,
 		OnProgress: func(f float64, stage string) { m.setLive(id, f, stage) },
+		OnSteps:    func(steps []string) { m.setSteps(id, steps) },
 		Log:        func(level, stage, msg string) { m.logf(id, level, stage, "%s", msg) },
 	})
 	if res.OutName != "" || res.Skipped { // a plan was made (the probe did not fail)
@@ -478,6 +489,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 		}
 	}
 	j.SrcSize = res.SrcSize
+	j.AudioRemoved, j.SubsRemoved = res.AudioRemoved, res.SubsRemoved
 
 	switch {
 	case ctx.Err() != nil:
@@ -516,6 +528,12 @@ func (m *Manager) run(ctx context.Context, id int64) {
 			m.logf(id, store.LevelInfo, "publish", "the new file replaced the original in place")
 		}
 		m.finish(j, store.JobDone, note)
+		if err := m.st.AddStats(map[string]int64{
+			store.StatFiles: 1, store.StatBytesSaved: res.SrcSize - res.OutSize,
+			store.StatAudioRemoved: int64(res.AudioRemoved), store.StatSubsRemoved: int64(res.SubsRemoved),
+		}); err != nil {
+			log.Printf("manual job %d: could not add to the totals: %v", id, err)
+		}
 	}
 }
 
@@ -567,6 +585,8 @@ type Job struct {
 	Progress float64  `json:"progress"` // 0..1
 	Stage    string   `json:"stage"`
 	PlanText []string `json:"plan"`
+	// Steps say what the running job is doing to each track.
+	Steps []string `json:"steps"`
 }
 
 // List returns every manual job, oldest first, with live progress for running ones.
@@ -579,11 +599,14 @@ func (m *Manager) List() ([]Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, r := range rows {
-		j := Job{ManualJob: r, PlanText: []string{}}
+		j := Job{ManualJob: r, PlanText: []string{}, Steps: []string{}}
 		switch r.Status {
 		case store.JobRunning:
 			if l, ok := m.live[r.ID]; ok {
 				j.Progress, j.Stage = l.Progress, l.Stage
+				if l.Steps != nil {
+					j.Steps = l.Steps
+				}
 			}
 		case store.JobDone:
 			j.Progress = 1
