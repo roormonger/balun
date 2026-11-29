@@ -45,6 +45,8 @@ type Result struct {
 	UsedHWDecode bool
 	// The tracks of the source that the result does not have.
 	AudioRemoved, SubsRemoved int
+	// ExternalKeep are the external subtitle files to copy beside the published result.
+	ExternalKeep []ExternalSub
 }
 
 func (r Request) progress(f float64, stage string) {
@@ -129,7 +131,14 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	}
 	req.log(store.LevelInfo, "probe", "%s", describeSource(info))
 
-	plan := MakePlan(info, req.Profile)
+	var ext []ExternalSub
+	if req.Profile.Subtitles.External != "ignore" {
+		ext = FindExternalSubs(req.Src)
+		if len(ext) > 0 {
+			req.log(store.LevelInfo, "probe", "%d external subtitle file(s) found next to it", len(ext))
+		}
+	}
+	plan := MakePlanWith(info, req.Profile, ext)
 	if v := info.MainVideo(); v != nil && !plan.Skip && plan.Video.Encode && req.Profile.Video.CropBars && info.Duration > 0 {
 		req.progress(0, "detecting black bars")
 		if c, ok := tools.DetectCrop(ctx, req.Src, info.Duration, v.Width, v.Height); ok {
@@ -278,6 +287,7 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 	req.log(store.LevelInfo, "verify", "passed: duration, tracks, codec, size (%s, %s) and decode all check out",
 		humanBytes(res.OutSize), savedText(res.SrcSize, res.OutSize))
 	res.TempPath = dst
+	res.ExternalKeep = plan.ExtKeep
 	req.progress(1, "done")
 	return res, nil
 }

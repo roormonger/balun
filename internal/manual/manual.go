@@ -592,6 +592,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 			return
 		}
 		j.OutPath, j.OutSize = dest, res.OutSize
+		m.publishExternalSubs(id, j, dest, res.ExternalKeep)
 		note := ""
 		if j.Mode == ModeReplace && dest != j.SrcPath {
 			if err := os.Remove(j.SrcPath); err != nil {
@@ -740,6 +741,63 @@ func (m *Manager) Item(kind, clientID, itemID string) report.Item {
 	return it
 }
 
+// publishExternalSubs puts the external subtitle files of a source beside its result, named after
+// it. When the originals are being replaced they are moved, so they keep matching their video.
+func (m *Manager) publishExternalSubs(id int64, j store.ManualJob, dest string, subs []pipeline.ExternalSub) {
+	if len(subs) == 0 {
+		return
+	}
+	stem := strings.TrimSuffix(filepath.Base(dest), filepath.Ext(dest))
+	names := pipeline.SidecarNames(stem, subs)
+	put := func(src, dst string) error {
+		if j.Mode == ModeReplace {
+			return moveFile(src, dst)
+		}
+		return copyFile(src, dst)
+	}
+	for i, s := range subs {
+		target := filepath.Join(filepath.Dir(dest), names[i])
+		if err := put(s.Path, target); err != nil {
+			m.logf(id, store.LevelWarn, "publish", "could not save the external subtitle %s: %v", filepath.Base(s.Path), err)
+			continue
+		}
+		if s.Companion != "" {
+			if err := put(s.Companion, strings.TrimSuffix(target, filepath.Ext(target))+".idx"); err != nil {
+				m.logf(id, store.LevelWarn, "publish", "could not save %s: %v", filepath.Base(s.Companion), err)
+			}
+		}
+		m.logf(id, store.LevelInfo, "publish", "external subtitle %s saved as %s", filepath.Base(s.Path), names[i])
+	}
+}
+
+// copyFile copies src to dst through a hidden partial file, so a half-written file never has the
+// real name.
+func copyFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := filepath.Join(filepath.Dir(dst), ".balun-"+filepath.Base(dst)+".partial")
+	out, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
 // topOf is the folder of a download inside the output folder: the first part of a job's folder.
 func topOf(relDir string) string {
 	top, _, _ := strings.Cut(filepath.ToSlash(relDir), "/")
@@ -788,6 +846,17 @@ func (m *Manager) recordPublished(j store.ManualJob) {
 			return
 		}
 		pub.Files = append(pub.Files, filepath.ToSlash(rel))
+		// the subtitle files saved beside it are part of the result too
+		stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)) + "."
+		if entries, err := os.ReadDir(filepath.Dir(path)); err == nil {
+			for _, e := range entries {
+				if !e.IsDir() && strings.HasPrefix(e.Name(), stem) && pipeline.IsSubtitleFile(e.Name()) {
+					if r, err := filepath.Rel(x.OutDir, filepath.Join(filepath.Dir(path), e.Name())); err == nil {
+						pub.Files = append(pub.Files, filepath.ToSlash(r))
+					}
+				}
+			}
+		}
 	}
 	if err := m.st.SetPublished(j.ClientKind, j.ClientID, j.ItemID, pub); err != nil {
 		log.Printf("manual job %d: could not note where the results are: %v", j.ID, err)

@@ -108,6 +108,9 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 		a = append(a, "-fflags", "+genpts")
 	}
 	a = append(a, "-i", src)
+	for _, x := range plan.ExtSubs {
+		a = append(a, "-i", x.Path)
+	}
 
 	m := func(idx int) { a = append(a, "-map", "0:"+strconv.Itoa(idx)) }
 	m(plan.Video.SrcIndex)
@@ -116,6 +119,9 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 	}
 	for _, s := range plan.Subs {
 		m(s.SrcIndex)
+	}
+	for i := range plan.ExtSubs {
+		a = append(a, "-map", strconv.Itoa(i+1)+":0") // each external file is its own input
 	}
 	for _, t := range plan.Attach {
 		m(t)
@@ -185,6 +191,18 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 		case s.Default:
 			disp = "default"
 		case s.Forced:
+			disp = "forced"
+		}
+		a = append(a, "-disposition:s:"+idx, disp)
+	}
+	for k, x := range plan.ExtSubs {
+		idx := strconv.Itoa(len(plan.Subs) + k)
+		a = append(a, "-c:s:"+idx, x.Convert, "-metadata:s:s:"+idx, "language="+x.Lang)
+		if x.Title != "" {
+			a = append(a, "-metadata:s:s:"+idx, "title="+x.Title)
+		}
+		disp := "0"
+		if x.Forced {
 			disp = "forced"
 		}
 		a = append(a, "-disposition:s:"+idx, disp)

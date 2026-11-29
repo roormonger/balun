@@ -42,8 +42,8 @@ func verify(ctx context.Context, tools *ffmpeg.Tools, src *ffmpeg.Info, srcSize 
 		return fmt.Errorf("the result has %d video streams instead of 1", nv)
 	case len(oa) != len(plan.Audio):
 		return fmt.Errorf("the result has %d audio tracks instead of %d", len(oa), len(plan.Audio))
-	case len(os_) != len(plan.Subs):
-		return fmt.Errorf("the result has %d subtitle tracks instead of %d", len(os_), len(plan.Subs))
+	case len(os_) != len(plan.Subs)+len(plan.ExtSubs):
+		return fmt.Errorf("the result has %d subtitle tracks instead of %d", len(os_), len(plan.Subs)+len(plan.ExtSubs))
 	}
 
 	// Video.

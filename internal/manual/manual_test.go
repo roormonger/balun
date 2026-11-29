@@ -459,3 +459,69 @@ func TestEnqueueAutoForAFinishedDownload(t *testing.T) {
 		t.Error("another download's results must stay")
 	}
 }
+
+// External subtitle files next to a video: embedded in the result, or copied beside it.
+func TestExternalSubtitlesAreEmbeddedOrKept(t *testing.T) {
+	e := setup(t, true)
+	dir := filepath.Join(e.root, "lib")
+	src := testutil.MakeSampleVideo(t, e.tools.FFmpeg, dir, "Movie.2024.1080p.x264-GRP.mkv")
+	srt := "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+	os.WriteFile(filepath.Join(dir, "Movie.2024.1080p.x264-GRP.en.srt"), []byte(srt), 0o644)
+	os.WriteFile(filepath.Join(dir, "Movie.2024.1080p.x264-GRP.eng.forced.srt"), []byte(srt), 0o644)
+	os.WriteFile(filepath.Join(dir, "Movie.2024.1080p.x264-GRP.fr.srt"), []byte(srt), 0o644) // not a wanted language
+	srcInfo, err := e.tools.Probe(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded := len(srcInfo.Subtitles())
+
+	run := func(mode, out string) string {
+		t.Helper()
+		p := e.prof
+		p.Subtitles.External = mode
+		if _, err := e.cfg.SaveProfile(p); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{src}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: filepath.ToSlash(out)}); err != nil {
+			t.Fatal(err)
+		}
+		jobs := e.waitIdle(t)
+		if last := jobs[len(jobs)-1]; last.Status != store.JobDone {
+			t.Fatalf("%s: %s %s", mode, last.Status, last.Note)
+		}
+		return filepath.Join(out, "Movie.2024.1080p.H.265-GRP.mkv")
+	}
+
+	// embed: the forced one becomes a track (the plain English one is skipped: the video has English
+	// subtitles already), and no files are left beside the result
+	out := filepath.Join(e.root, "out-embed")
+	result := run("embed", out)
+	oi, err := e.tools.Probe(context.Background(), result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subs := oi.Subtitles()
+	if len(subs) != embedded+1 || subs[len(subs)-1].Lang != "eng" || !subs[len(subs)-1].Forced {
+		t.Fatalf("embedded: %d tracks (source had %d): %+v", len(subs), embedded, subs)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(result)); len(entries) != 1 {
+		t.Fatalf("only the result should be there: %v", entries)
+	}
+
+	// keep: the files are copied beside the result, named after it
+	out2 := filepath.Join(e.root, "out-keep")
+	result = run("keep", out2)
+	var names []string
+	entries, _ := os.ReadDir(filepath.Dir(result))
+	for _, en := range entries {
+		names = append(names, en.Name())
+	}
+	sort.Strings(names)
+	want := []string{"Movie.2024.1080p.H.265-GRP.eng.forced.srt", "Movie.2024.1080p.H.265-GRP.eng.srt", "Movie.2024.1080p.H.265-GRP.mkv"}
+	if strings.Join(names, "|") != strings.Join(want, "|") {
+		t.Fatalf("kept: %v", names)
+	}
+	if oi, _ := e.tools.Probe(context.Background(), result); len(oi.Subtitles()) != embedded {
+		t.Fatalf("keep must not embed: %d tracks", len(oi.Subtitles()))
+	}
+}

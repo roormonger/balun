@@ -26,8 +26,12 @@ type Plan struct {
 	Video      VideoPlan  `json:"video"`
 	Audio      []AudioOut `json:"audio"`
 	Subs       []SubOut   `json:"subs"`
-	Attach     []int      `json:"attach"` // source stream indexes of fonts to keep
-	Notes      []string   `json:"notes,omitempty"`
+	// External subtitle files: ExtSubs are embedded in the result (after Subs), ExtKeep are copied
+	// beside it.
+	ExtSubs []ExtSubOut   `json:"extSubs,omitempty"`
+	ExtKeep []ExternalSub `json:"extKeep,omitempty"`
+	Attach  []int         `json:"attach"` // source stream indexes of fonts to keep
+	Notes   []string      `json:"notes,omitempty"`
 }
 
 // VideoPlan is what happens to the video stream.
@@ -143,7 +147,10 @@ func lossless(s ffmpeg.Stream) bool {
 }
 
 // MakePlan decides what to do with a file. It never touches the disk.
-func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
+func MakePlan(info *ffmpeg.Info, p config.Profile) Plan { return MakePlanWith(info, p, nil) }
+
+// MakePlanWith is MakePlan for a file that has these external subtitle files.
+func MakePlanWith(info *ffmpeg.Info, p config.Profile, ext []ExternalSub) Plan {
 	var plan Plan
 	skip := func(reason string) Plan {
 		plan.Skip, plan.SkipReason = true, reason
@@ -266,6 +273,7 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 		}
 	}
 	plan.Subs = subs
+	plan.ExtSubs, plan.ExtKeep = pickExternal(ext, p, mp4, subs, &plan.Notes)
 
 	// Attachments: keep fonts (ASS subtitles need them), drop cover images.
 	droppedAttach := 0
@@ -285,7 +293,7 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 	}
 
 	// A copy that would change nothing is not worth doing.
-	if !plan.Video.Encode && audioUnchanged(plan.Audio, allAudio) && containerIs(info.Container, p.Video.Container) && len(plan.Subs) == len(allSubs) && !subsConverted(plan.Subs) && droppedAttach == 0 {
+	if !plan.Video.Encode && audioUnchanged(plan.Audio, allAudio) && containerIs(info.Container, p.Video.Container) && len(plan.Subs) == len(allSubs) && !subsConverted(plan.Subs) && droppedAttach == 0 && len(plan.ExtSubs) == 0 && len(plan.ExtKeep) == 0 {
 		return skip(SkipNothingToDo)
 	}
 	return plan
@@ -397,6 +405,16 @@ func (p Plan) Describe() []string {
 		}
 		out = append(out, fmt.Sprintf("subtitles: keep %d (%s)", len(p.Subs), strings.Join(langs, ", ")))
 	}
+	if n := len(p.ExtSubs); n > 0 {
+		langs := make([]string, n)
+		for i, s := range p.ExtSubs {
+			langs[i] = s.Lang
+		}
+		out = append(out, fmt.Sprintf("external subtitles: embed %d (%s)", n, strings.Join(langs, ", ")))
+	}
+	if n := len(p.ExtKeep); n > 0 {
+		out = append(out, fmt.Sprintf("external subtitles: keep %d as files beside the result", n))
+	}
 	return append(out, p.Notes...)
 }
 
@@ -493,6 +511,12 @@ func (p Plan) Steps(info *ffmpeg.Info) []string {
 		}
 		out = append(out, fmt.Sprintf("%s subtitles: %s", how, lang(ffmpeg.Stream{Lang: s.Lang})))
 	}
+	for _, s := range p.ExtSubs {
+		out = append(out, fmt.Sprintf("embedding external subtitles: %s", s.Lang))
+	}
+	if n := len(p.ExtKeep); n > 0 {
+		out = append(out, fmt.Sprintf("copying %d external subtitle file(s) beside the result", n))
+	}
 	if len(p.Attach) > 0 {
 		out = append(out, fmt.Sprintf("copying %d font attachment(s)", len(p.Attach)))
 	}
@@ -546,6 +570,12 @@ func (p Plan) ShortSteps(info *ffmpeg.Info) []string {
 		} else {
 			out = append(out, fmt.Sprintf("Encoding audio: %s", name))
 		}
+	}
+	if n := len(p.ExtSubs); n > 0 {
+		out = append(out, "Embedding "+plural(n, "external subtitle file", "external subtitle files"))
+	}
+	if n := len(p.ExtKeep); n > 0 {
+		out = append(out, "Copying "+plural(n, "external subtitle file", "external subtitle files"))
 	}
 	convert := 0
 	for _, s := range p.Subs {

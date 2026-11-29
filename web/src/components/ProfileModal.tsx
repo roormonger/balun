@@ -485,6 +485,18 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                 ]}
                 onChange={(v) => edit((c) => (c.subtitles.mode = v))}
               />
+              <Pick
+                className="w-full"
+                label="Subtitle files next to the video"
+                hint="Files such as Movie.en.srt, or in a Subs folder. Only the languages above are used; the language and forced / SDH flags are read from the file name."
+                value={p.subtitles.external}
+                options={[
+                  { id: 'keep', label: 'Keep: copy them beside the result' },
+                  { id: 'embed', label: 'Embed text ones in the result (others are kept as files)' },
+                  { id: 'ignore', label: 'Ignore them' },
+                ]}
+                onChange={(v) => edit((c) => (c.subtitles.external = v))}
+              />
             </div>
             <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
               <Toggle

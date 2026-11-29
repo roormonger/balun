@@ -166,3 +166,14 @@ Under Profiles > Shared settings, "Automatic processing" can be set to "On: tran
 - If one file of a download has no result (the transcode failed, it was skipped, or it was cancelled), the original is reported as finished and the apps import the original.
 - When Sonarr or Radarr removes a download it imported, the results are deleted and the real download is left alone, so the original keeps seeding; the removed download is not listed again. Removing a download this app made no results for goes to the real client as usual.
 - The Dashboard's Downloads list shows the real progress next to what Sonarr and Radarr are told (and why: downloading, waiting for or running the transcode, complete, held, or removed by the app). With the setting off, the reported column says the real progress is passed through.
+
+## Subtitle files next to the video
+
+A profile's "Subtitle files next to the video" decides what happens to subtitle files that come with a download or file (`Movie.en.srt`, or files in a `Subs` folder; a flat `Subs` folder is used only when the video is the only one in its folder, a folder named like the video always). The language and the forced / SDH flags are read from the file name (`en`, `eng`, `English`, `forced`, `sdh`, `hi`, `cc`), and only the languages the profile keeps are used.
+
+- **Keep** (the default): the files are copied beside the result and named after it, such as `Show.S01E01.1080p.WEB.H.265-GRP.eng.srt`, so Sonarr, Radarr and players find them. They are listed with the result, so they are imported with it.
+- **Embed**: text subtitles (`.srt`, `.ass`, `.ssa`, `.vtt`) in UTF-8 become tracks of the result, with their language. A file in a language the video already has as a plain track is skipped. Picture subtitles (`.sub`/`.idx`, `.sup`) and files that are not UTF-8 are kept as files instead.
+- **Ignore**: the files are left where they are.
+
+When originals are replaced, kept subtitle files are moved with the new file so they still match it.
+

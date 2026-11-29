@@ -186,7 +186,7 @@ export interface Profile {
     tonemapper: string
   }
   audio: { tracks: AudioTrack[]; keepOthers: boolean; dropCommentary: boolean }
-  subtitles: { mode: string }
+  subtitles: { mode: string; external: string }
   tidy: { fixTimestamps: boolean; dropChapters: boolean }
   verify: { fullDecode: string }
 }

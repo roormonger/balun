@@ -123,6 +123,9 @@ func Channels(layout string) int {
 // Subtitles says what happens to the subtitle tracks that match the languages.
 type Subtitles struct {
 	Mode string `json:"mode"` // keep | text_only | none
+	// External is what happens to subtitle files that sit next to the video: ignore them, keep
+	// them as files beside the result, or embed the text ones in the result (the rest are kept).
+	External string `json:"external"` // ignore | keep | embed
 }
 
 // Tidy is housekeeping on the container.
@@ -213,7 +216,7 @@ func DefaultProfile() Profile {
 	p.Languages.Keep = []string{"eng", "und"}
 	p.Languages.KeepAllIfNoMatch = true
 	p.Video = DefaultVideoFor(Video{Container: "mkv", DolbyVision: "skip", HEVCSource: "copy"}, "hevc_nvenc")
-	p.Subtitles.Mode = "keep"
+	p.Subtitles.Mode, p.Subtitles.External = "keep", "keep"
 	p.Video.HDRMode, p.Video.Tonemapper = "keep", "hable"
 	p.Audio.KeepOthers = true
 	p.Audio.Tracks = []AudioTrack{{
@@ -277,6 +280,9 @@ func (p *Profile) Validate() error {
 	if p.Subtitles.Mode == "" { // profiles saved before these settings existed
 		p.Subtitles.Mode = "keep"
 	}
+	if p.Subtitles.External == "" {
+		p.Subtitles.External = "keep"
+	}
 	if p.Video.HDRMode == "" {
 		p.Video.HDRMode = "keep"
 	}
@@ -319,6 +325,8 @@ func (p *Profile) Validate() error {
 		return errors.New("the tone-mapping curve must be hable, mobius or reinhard")
 	case !oneOf(p.Subtitles.Mode, "keep", "text_only", "none"):
 		return errors.New("subtitles must be 'keep', 'text_only' or 'none'")
+	case !oneOf(p.Subtitles.External, "ignore", "keep", "embed"):
+		return errors.New("external subtitle files must be 'ignore', 'keep' or 'embed'")
 	case len(p.Audio.Tracks) == 0 && !p.Audio.KeepOthers:
 		return errors.New("list at least one audio track, or keep the original tracks")
 	case len(p.Audio.Tracks) > 8:
