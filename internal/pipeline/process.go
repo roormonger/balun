@@ -148,7 +148,15 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		res.Skipped, res.SkipReason = true, plan.SkipReason
 		return res, nil
 	}
-	res.OutName = OutputName(req.Src)
+	if plan.Video.Encode {
+		id, _ := effectiveEncoder(req.Profile, req.Opt)
+		if c := tools.Capabilities(); !c.HasEncoder(id) {
+			err := fmt.Errorf("this ffmpeg build has no %s encoder, so the profile's video encoder cannot be used", id)
+			req.log(store.LevelError, "plan", "%v", err)
+			return res, err
+		}
+	}
+	res.OutName = OutputName(req.Src, req.Profile.Video)
 	req.log(store.LevelInfo, "plan", "output file name: %s", res.OutName)
 
 	if err := os.MkdirAll(req.JobDir, 0o755); err != nil {
@@ -193,16 +201,17 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		return err
 	}
 	started := time.Now()
-	res.UsedHWDecode = req.Opt.HWDecode && req.Opt.Encoder != EncoderSoftware && plan.Video.Encode
+	res.UsedHWDecode = plan.Video.Encode && useCUDA(req.Profile, req.Opt)
+	encID, standIn := effectiveEncoder(req.Profile, req.Opt)
 	switch {
 	case !plan.Video.Encode:
 		req.log(store.LevelInfo, "encode", "the video is copied, not re-encoded")
-	case req.Opt.Encoder == EncoderSoftware:
-		req.log(store.LevelWarn, "encode", "using the software encoder (libx265), not the GPU: for development only")
+	case standIn:
+		req.log(store.LevelWarn, "encode", "using the software encoder (%s) instead of the GPU: for development only", encID)
 	case res.UsedHWDecode:
-		req.log(store.LevelInfo, "encode", "decoding with CUDA, encoding with NVENC")
+		req.log(store.LevelInfo, "encode", "decoding with CUDA, encoding with %s", encID)
 	default:
-		req.log(store.LevelInfo, "encode", "decoding in software, encoding with NVENC")
+		req.log(store.LevelInfo, "encode", "decoding in software, encoding with %s", encID)
 	}
 	req.progress(0, "encoding")
 	err = run(res.UsedHWDecode)

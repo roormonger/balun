@@ -35,10 +35,13 @@ type VideoPlan struct {
 	SrcIndex int    `json:"srcIndex"`
 	Encode   bool   `json:"encode"` // false means copy
 	HDR      bool   `json:"hdr"`
-	Profile  string `json:"profile"` // main | main10
-	PixFmt   string `json:"pixFmt"`  // yuv420p | p010le
-	QP       int    `json:"qp"`
-	Preset   string `json:"preset"`
+	Profile  string `json:"profile"` // main | main10 | high (empty for AV1)
+	PixFmt   string `json:"pixFmt"`  // yuv420p | p010le (10-bit, whichever encoder)
+	// Codec is what the output video is: hevc | h264 | av1. Container is mkv | mp4.
+	Codec     string `json:"codec"`
+	Container string `json:"container"`
+	// Rate is a short text of the encoder settings, for the plan lines.
+	Rate string `json:"rate,omitempty"`
 	// Filters on the picture (only when Encode is true).
 	Deinterlace bool   `json:"deinterlace,omitempty"`
 	Crop        string `json:"crop,omitempty"` // a crop filter, set after black bars are detected
@@ -156,8 +159,10 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 	}
 
 	// Video.
-	plan.Video = VideoPlan{SrcIndex: v.Index, Encode: true, QP: p.Video.QP, Preset: p.Video.Preset}
-	if v.Codec == "hevc" {
+	enc, _ := config.EncoderByID(p.Video.Encoder)
+	mp4 := p.Video.Container == "mp4"
+	plan.Video = VideoPlan{SrcIndex: v.Index, Encode: true, Codec: enc.Codec, Container: p.Video.Container, Rate: rateText(p.Video, enc)}
+	if v.Codec == enc.Codec {
 		if p.Video.HEVCSource == "skip" {
 			return skip(SkipHEVCSource)
 		}
@@ -169,7 +174,7 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 			}
 			if float64(rate) > float64(limit)*1e6 {
 				plan.Video.Encode = true
-				plan.Notes = append(plan.Notes, fmt.Sprintf("HEVC source above %d Mbps is re-encoded", limit))
+				plan.Notes = append(plan.Notes, fmt.Sprintf("%s source above %d Mbps is re-encoded", codecLabel(enc.Codec), limit))
 			}
 		}
 	}
@@ -177,11 +182,14 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 		plan.Video.MaxHeight = p.Video.MaxHeight
 		if !plan.Video.Encode {
 			plan.Video.Encode = true
-			plan.Notes = append(plan.Notes, fmt.Sprintf("HEVC source taller than %dp is re-encoded to shrink it", p.Video.MaxHeight))
+			plan.Notes = append(plan.Notes, fmt.Sprintf("%s source taller than %dp is re-encoded to shrink it", codecLabel(enc.Codec), p.Video.MaxHeight))
 		}
 	}
 	isHDR := v.HDR10() || v.ColorTransfer == "arib-std-b67"
-	if isHDR && p.Video.HDRMode == "tonemap" {
+	if isHDR && p.Video.HDRMode != "tonemap" && !enc.TenBit {
+		plan.Notes = append(plan.Notes, fmt.Sprintf("%s output is 8-bit, so the HDR picture is tone-mapped to SDR", codecLabel(enc.Codec)))
+	}
+	if isHDR && (p.Video.HDRMode == "tonemap" || !enc.TenBit) {
 		plan.Video.ToneMap, plan.Video.Tonemapper = true, p.Video.Tonemapper
 		plan.Video.SrcTransfer = v.ColorTransfer
 		plan.Video.SrcPrimaries = firstNonEmpty(v.ColorPrimaries, "bt2020")
@@ -196,14 +204,14 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 	}
 	if isHDR && !plan.Video.ToneMap {
 		plan.Video.HDR = true
-		plan.Video.Profile, plan.Video.PixFmt = "main10", "p010le"
+		plan.Video.Profile, plan.Video.PixFmt = profileFor(enc.Codec, true), "p010le"
 		plan.Video.ColorPrimaries = firstNonEmpty(v.ColorPrimaries, "bt2020")
 		plan.Video.ColorTransfer = firstNonEmpty(v.ColorTransfer, "smpte2084")
 		plan.Video.ColorSpace = firstNonEmpty(v.ColorSpace, "bt2020nc")
 	} else {
-		plan.Video.Profile, plan.Video.PixFmt = "main", "yuv420p"
-		if p.Video.TenBitSDR {
-			plan.Video.Profile, plan.Video.PixFmt = "main10", "p010le"
+		plan.Video.Profile, plan.Video.PixFmt = profileFor(enc.Codec, false), "yuv420p"
+		if p.Video.TenBitSDR && enc.TenBit {
+			plan.Video.Profile, plan.Video.PixFmt = profileFor(enc.Codec, true), "p010le"
 		}
 	}
 
@@ -232,17 +240,20 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 		keptSubs = nil
 	}
 	for _, s := range keptSubs {
-		if p.Subtitles.Mode == "text_only" && imageSub(s.Codec) {
-			plan.Notes = append(plan.Notes, fmt.Sprintf("picture subtitle track %d (%s) dropped", s.Index, s.Codec))
+		if (p.Subtitles.Mode == "text_only" || mp4) && imageSub(s.Codec) {
+			plan.Notes = append(plan.Notes, fmt.Sprintf("picture subtitle track %d (%s) dropped%s", s.Index, s.Codec, map[bool]string{true: " (mp4 holds text subtitles only)", false: ""}[mp4]))
 			continue
 		}
 		switch s.Codec {
 		case "eia_608", "cc_dec", "dvb_teletext", "bin_data":
-			plan.Notes = append(plan.Notes, fmt.Sprintf("subtitle track %d (%s) cannot go into mkv and was dropped", s.Index, s.Codec))
+			plan.Notes = append(plan.Notes, fmt.Sprintf("subtitle track %d (%s) cannot go into %s and was dropped", s.Index, s.Codec, p.Video.Container))
 			continue
 		}
 		so := SubOut{SrcIndex: s.Index, Forced: s.Forced, Lang: lang(s)}
-		if s.Codec == "mov_text" {
+		switch {
+		case mp4 && s.Codec != "mov_text":
+			so.Convert = "mov_text"
+		case !mp4 && s.Codec == "mov_text":
 			so.Convert = "srt"
 		}
 		subs = append(subs, so)
@@ -262,6 +273,10 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 		if s.Type != "attachment" {
 			continue
 		}
+		if mp4 {
+			droppedAttach++
+			continue
+		}
 		if strings.Contains(s.MimeType, "font") || s.Codec == "ttf" || s.Codec == "otf" {
 			plan.Attach = append(plan.Attach, s.Index)
 		} else {
@@ -270,10 +285,65 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 	}
 
 	// A copy that would change nothing is not worth doing.
-	if !plan.Video.Encode && audioUnchanged(plan.Audio, allAudio) && strings.Contains(info.Container, "matroska") && len(plan.Subs) == len(allSubs) && droppedAttach == 0 {
+	if !plan.Video.Encode && audioUnchanged(plan.Audio, allAudio) && containerIs(info.Container, p.Video.Container) && len(plan.Subs) == len(allSubs) && !subsConverted(plan.Subs) && droppedAttach == 0 {
 		return skip(SkipNothingToDo)
 	}
 	return plan
+}
+
+// containerIs reports whether ffprobe's format name is the wanted container.
+func containerIs(format, want string) bool {
+	if want == "mp4" {
+		return strings.Contains(format, "mp4")
+	}
+	return strings.Contains(format, "matroska")
+}
+
+func subsConverted(subs []SubOut) bool {
+	for _, s := range subs {
+		if s.Convert != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// codecLabel is how a video codec is named in plan lines.
+func codecLabel(codec string) string {
+	switch codec {
+	case config.CodecH264:
+		return "H.264"
+	case config.CodecAV1:
+		return "AV1"
+	}
+	return "HEVC"
+}
+
+// profileFor is the -profile:v value for a codec: none for AV1 (the encoder works it out).
+func profileFor(codec string, tenBit bool) string {
+	switch codec {
+	case config.CodecH264:
+		return "high"
+	case config.CodecAV1:
+		return ""
+	}
+	if tenBit {
+		return "main10"
+	}
+	return "main"
+}
+
+// rateText summarises the quality settings for the plan lines.
+func rateText(v config.Video, enc config.Encoder) string {
+	switch v.RateControl {
+	case config.RateBitrate:
+		return fmt.Sprintf("%d kbps, preset %s", v.BitrateK, v.Preset)
+	case config.RateQP:
+		return fmt.Sprintf("QP %d, preset %s", v.Quality, v.Preset)
+	case config.RateCQ:
+		return fmt.Sprintf("CQ %d, preset %s", v.Quality, v.Preset)
+	}
+	return fmt.Sprintf("CRF %d, preset %s", v.Quality, v.Preset)
 }
 
 func firstNonEmpty(a, b string) string {
@@ -290,17 +360,17 @@ func (p Plan) Describe() []string {
 	}
 	var out []string
 	v := p.Video
+	depth := map[bool]string{true: "10-bit", false: "8-bit"}[v.PixFmt == "p010le"]
+	label := codecLabel(v.Codec)
 	switch {
 	case !v.Encode:
-		out = append(out, "video: copied as it is (already HEVC)")
+		out = append(out, fmt.Sprintf("video: copied as it is (already %s)", label))
 	case v.ToneMap:
-		out = append(out, fmt.Sprintf("video: tone-map HDR to SDR (%s), encode to HEVC %s, QP %d, preset %s", v.Tonemapper, map[bool]string{true: "10-bit", false: "8-bit"}[v.PixFmt == "p010le"], v.QP, v.Preset))
+		out = append(out, fmt.Sprintf("video: tone-map HDR to SDR (%s), encode to %s %s, %s", v.Tonemapper, label, depth, v.Rate))
 	case v.HDR:
-		out = append(out, fmt.Sprintf("video: encode to HEVC 10-bit HDR, QP %d, preset %s", v.QP, v.Preset))
-	case v.PixFmt == "p010le":
-		out = append(out, fmt.Sprintf("video: encode to HEVC 10-bit SDR, QP %d, preset %s", v.QP, v.Preset))
+		out = append(out, fmt.Sprintf("video: encode to %s 10-bit HDR, %s", label, v.Rate))
 	default:
-		out = append(out, fmt.Sprintf("video: encode to HEVC 8-bit SDR, QP %d, preset %s", v.QP, v.Preset))
+		out = append(out, fmt.Sprintf("video: encode to %s %s SDR, %s", label, depth, v.Rate))
 	}
 	var fx []string
 	if v.Encode {
@@ -338,9 +408,9 @@ func SkipText(reason string) string {
 	case SkipNoVideo:
 		return "no video stream"
 	case SkipHEVCSource:
-		return "already HEVC (the profile skips those)"
+		return "already in the wanted video codec (the profile skips those)"
 	case SkipNothingToDo:
-		return "nothing to change (already HEVC in mkv with the wanted tracks)"
+		return "nothing to change (already the wanted codec and container, with the wanted tracks)"
 	}
 	return reason
 }

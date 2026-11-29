@@ -105,6 +105,15 @@ func pickSource(tracks []ffmpeg.Stream, want int) (src ffmpeg.Stream, exact, ok 
 	return bestTrack(up), false, true
 }
 
+// mp4Audio reports whether an audio codec can be copied into an mp4 file.
+func mp4Audio(codec string) bool {
+	switch codec {
+	case "aac", "ac3", "eac3", "mp3", "opus", "flac", "alac":
+		return true
+	}
+	return false
+}
+
 // languageGroups splits the kept tracks by language, in the order the profile lists the
 // languages. Untagged ("und") tracks form a group only when nothing tagged is left, so a
 // stray untagged track does not get a full set of outputs of its own.
@@ -162,6 +171,7 @@ func planAudio(kept []ffmpeg.Stream, p config.Profile, notes *[]string) []AudioO
 	var wantDefault []bool
 	consumed := map[int]bool{}
 	copied := map[int]bool{}
+	mp4 := p.Video.Container == "mp4"
 
 	for _, group := range languageGroups(kept, p.Languages.Keep) {
 		for _, t := range p.Audio.Tracks {
@@ -176,7 +186,7 @@ func planAudio(kept []ffmpeg.Stream, p config.Profile, notes *[]string) []AudioO
 			if exact {
 				consumed[src.Index] = true
 			}
-			if exact && t.UseExisting {
+			if exact && t.UseExisting && (!mp4 || mp4Audio(src.Codec)) {
 				if copied[src.Index] {
 					continue
 				}
@@ -199,6 +209,10 @@ func planAudio(kept []ffmpeg.Stream, p config.Profile, notes *[]string) []AudioO
 	if p.Audio.KeepOthers {
 		for _, s := range kept {
 			if consumed[s.Index] {
+				continue
+			}
+			if mp4 && !mp4Audio(s.Codec) {
+				*notes = append(*notes, fmt.Sprintf("%s %s track %d cannot go into an mp4 file and was dropped", languageName(lang(s)), s.Codec, s.Index))
 				continue
 			}
 			out = append(out, AudioOut{SrcIndex: s.Index, Mode: AudioCopy, Lang: lang(s), Layout: s.Layout, Channels: s.Channels, Codec: s.Codec})

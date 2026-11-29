@@ -227,7 +227,7 @@ func TestProfilesAPI(t *testing.T) {
 	if out["connected"] != true || len(out["categories"].([]any)) != 2 {
 		t.Fatalf("connected view: %v", out["_raw"])
 	}
-	if d := out["defaultProfile"].(map[string]any)["video"].(map[string]any); d["qp"] != float64(22) || d["preset"] != "p5" {
+	if d := out["defaultProfile"].(map[string]any)["video"].(map[string]any); d["quality"] != float64(22) || d["preset"] != "p5" {
 		t.Fatalf("defaults wrong: %v", d)
 	}
 
@@ -252,8 +252,8 @@ func TestProfilesAPI(t *testing.T) {
 	}
 
 	// edit
-	saved.Video.QP = 24
-	if code, out = call(t, "PUT", api+"/profiles/"+saved.ID, saved); code != 200 || cfg.Profiles()[0].Video.QP != 24 {
+	saved.Video.Quality = 24
+	if code, out = call(t, "PUT", api+"/profiles/"+saved.ID, saved); code != 200 || cfg.Profiles()[0].Video.Quality != 24 {
 		t.Fatalf("edit: %d %v", code, out["error"])
 	}
 	if code, _ = call(t, "PUT", api+"/profiles/nope", saved); code != 404 {
@@ -262,7 +262,7 @@ func TestProfilesAPI(t *testing.T) {
 
 	// invalid values are refused with a message, and nothing changes
 	bad := []func(*config.Profile){
-		func(c *config.Profile) { c.Video.QP = 99 },
+		func(c *config.Profile) { c.Video.Quality = 99 },
 		func(c *config.Profile) { c.Video.Preset = "fast" },
 		func(c *config.Profile) { c.Languages.Keep = []string{"english"} },
 		func(c *config.Profile) { c.Files.Extensions = []string{} },
@@ -278,7 +278,7 @@ func TestProfilesAPI(t *testing.T) {
 			t.Fatalf("case %d: expected 400 with a message, got %d %v", i, code, out)
 		}
 	}
-	if cfg.Profiles()[0].Video.QP != 24 {
+	if cfg.Profiles()[0].Video.Quality != 24 {
 		t.Fatal("a rejected save changed the stored profile")
 	}
 

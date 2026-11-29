@@ -44,7 +44,7 @@ func TestOutputName(t *testing.T) {
 		"/d/Movie.2024.2160p.x265-GRP.mkv":         "Movie.2024.2160p.x265-GRP.mkv",
 		"/d/Movie.2024.HEVC-GRP.mkv":               "Movie.2024.HEVC-GRP.mkv",
 	} {
-		if got := OutputName(in); got != want {
+		if got := OutputName(in, config.DefaultProfile().Video); got != want {
 			t.Errorf("OutputName(%s) = %q, want %q", in, got, want)
 		}
 	}
@@ -354,6 +354,33 @@ func TestProcessEndToEnd(t *testing.T) {
 	}
 }
 
+// A CPU encoder chosen by the profile, in an mp4 container.
+func TestProcessCPUEncoderMP4(t *testing.T) {
+	tools := haveFFmpeg(t)
+	dir := t.TempDir()
+	src := makeSource(t, tools, dir, "Test.Movie.2024.1080p.BluRay.x264-GRP.mkv")
+	p := profile()
+	p.Video = config.DefaultVideoFor(p.Video, "libx265")
+	p.Video.Container, p.Video.Preset, p.Video.Quality = "mp4", "ultrafast", 30
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Process(context.Background(), tools, Request{Src: src, JobDir: filepath.Join(dir, "work", "1"), Profile: p, Opt: Options{Encoder: EncoderNVENC, HWDecode: true}})
+	if err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if res.OutName != "Test.Movie.2024.1080p.BluRay.x265-GRP.mp4" || res.UsedHWDecode {
+		t.Fatalf("result: %+v", res)
+	}
+	oi, err := tools.Probe(context.Background(), res.TempPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subs := oi.Subtitles()
+	if oi.MainVideo().Codec != "hevc" || len(oi.Audio()) != 2 || len(subs) != 1 || subs[0].Codec != "mov_text" || !strings.Contains(oi.Container, "mp4") {
+		t.Fatalf("output: %s %+v", oi.Container, oi.Streams)
+	}
+}
 func TestProcessSkipsAndFailuresLeaveNothingBehind(t *testing.T) {
 	tools := haveFFmpeg(t)
 	dir := t.TempDir()

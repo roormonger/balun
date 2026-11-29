@@ -372,9 +372,9 @@ func (m *Manager) Enqueue(req EnqueueRequest) (EnqueueResult, error) {
 		if err := m.st.AddManualJob(&j); err != nil {
 			return res, err
 		}
-		where := "the result goes to " + destination(j)
+		where := "the result goes to " + destination(j, p.Video)
 		if j.Mode == ModeReplace {
-			where = "the original will be replaced by " + destination(j)
+			where = "the original will be replaced by " + destination(j, p.Video)
 		}
 		m.logf(j.ID, store.LevelInfo, "queue", "queued from %s with the %q profile; %s", f.Path, p.Name, where)
 		m.submit(j.ID)
@@ -392,8 +392,8 @@ func (m *Manager) setLive(id int64, f float64, stage string) {
 }
 
 // destination returns where a job's result goes.
-func destination(j store.ManualJob) string {
-	name := pipeline.OutputName(j.SrcPath)
+func destination(j store.ManualJob, v config.Video) string {
+	name := pipeline.OutputName(j.SrcPath, v)
 	if j.Mode == ModeReplace {
 		return filepath.Join(filepath.Dir(j.SrcPath), name)
 	}
@@ -440,7 +440,8 @@ func (m *Manager) run(ctx context.Context, id int64) {
 		return
 	}
 
-	dest := destination(j)
+	prof.Upgrade()
+	dest := destination(j, prof.Video)
 	if dest != j.SrcPath {
 		if _, err := os.Stat(dest); err == nil {
 			if j.Mode == ModeOutput {

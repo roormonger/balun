@@ -17,6 +17,9 @@ type profilesView struct {
 	Engine         config.Engine    `json:"engine"`
 	DefaultProfile config.Profile   `json:"defaultProfile"`
 	DefaultEngine  config.Engine    `json:"defaultEngine"`
+	// Encoders is the catalogue of video encoders; Available lists the ones this ffmpeg has.
+	Encoders  []config.Encoder `json:"encoders"`
+	Available []string         `json:"availableEncoders"`
 	// Categories are the real clients' own, so a profile's category is picked, never typed.
 	Connected          bool     `json:"connected"`
 	Categories         []string `json:"categories"`
@@ -32,6 +35,8 @@ func (s *Server) buildProfiles(r *http.Request) profilesView {
 		Engine:         s.cfg.Engine(),
 		DefaultProfile: config.DefaultProfile(),
 		DefaultEngine:  config.DefaultEngine(),
+		Encoders:       config.Encoders,
+		Available:      append([]string{}, s.tools.Capabilities().Encoders...),
 		Categories:     []string{},
 		SabCategories:  []string{},
 	}

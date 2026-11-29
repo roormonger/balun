@@ -712,13 +712,22 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		add(true, "Credential encryption", "saved passwords and API keys are encrypted with the "+src+". That keeps them out of a copy of the database alone; to keep the key outside the data folder as well, set the SECRET_KEY environment variable.")
 	}
 	caps := s.tools.Capabilities()
+	// A machine without an NVIDIA card is fine as long as no profile asks for a GPU encoder.
+	var missing []string
+	for _, p := range s.cfg.Profiles() {
+		if e, ok := config.EncoderByID(p.Video.Encoder); ok && !caps.HasEncoder(e.ID) {
+			missing = append(missing, p.Name+" ("+e.ID+")")
+		}
+	}
 	switch {
 	case caps.Error != "":
 		add(false, "ffmpeg", caps.Error)
+	case len(missing) > 0:
+		add(false, "ffmpeg", "version "+caps.FFmpegVersion+" lacks the video encoder chosen by: "+strings.Join(missing, ", "))
 	case !caps.HEVCNvenc:
-		add(false, "ffmpeg", "version "+caps.FFmpegVersion+" has no NVENC (hevc_nvenc) encoder, so GPU encoding is not possible with it")
+		add(true, "ffmpeg", "version "+caps.FFmpegVersion+" has no NVENC encoders, so only the CPU encoders (x265, x264, SVT-AV1) can be used")
 	case !caps.CUDA:
-		add(false, "ffmpeg", "version "+caps.FFmpegVersion+" has no CUDA decoding")
+		add(true, "ffmpeg", "version "+caps.FFmpegVersion+" has no CUDA decoding: NVENC encoders will decode on the CPU")
 	default:
 		add(true, "ffmpeg", "version "+caps.FFmpegVersion+" with NVENC and CUDA support. Use “Test the GPU” to prove the card works.")
 	}

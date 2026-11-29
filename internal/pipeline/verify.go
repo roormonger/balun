@@ -48,8 +48,8 @@ func verify(ctx context.Context, tools *ffmpeg.Tools, src *ffmpeg.Info, srcSize 
 
 	// Video.
 	ov := oi.MainVideo()
-	if ov.Codec != "hevc" {
-		return fmt.Errorf("the result's video is %s, not HEVC", ov.Codec)
+	if ov.Codec != plan.Video.Codec {
+		return fmt.Errorf("the result's video is %s, not %s", ov.Codec, codecLabel(plan.Video.Codec))
 	}
 	if plan.Video.Encode {
 		want := "yuv420p"
@@ -89,15 +89,15 @@ func verify(ctx context.Context, tools *ffmpeg.Tools, src *ffmpeg.Info, srcSize 
 	}
 
 	// Decode.
-	return decodeCheck(ctx, tools, out, oi.Duration, p.Verify.FullDecode, opt, progress)
+	return decodeCheck(ctx, tools, out, oi.Duration, p.Verify.FullDecode, useCUDA(p, opt), progress)
 }
 
-func decodeCheck(ctx context.Context, tools *ffmpeg.Tools, out string, dur float64, mode string, opt Options, progress func(float64)) error {
+func decodeCheck(ctx context.Context, tools *ffmpeg.Tools, out string, dur float64, mode string, cuda bool, progress func(float64)) error {
 	if mode == "off" {
 		return nil
 	}
 	base := []string{"-hide_banner", "-nostdin", "-v", "error"}
-	if opt.HWDecode && opt.Encoder != EncoderSoftware {
+	if cuda {
 		base = append(base, "-hwaccel", "cuda")
 	}
 	tail := []string{"-i", out, "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"}

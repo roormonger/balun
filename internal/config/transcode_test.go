@@ -55,7 +55,7 @@ func TestProfilesPersistAndOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	// edit keeps the id and the position
-	m.Video.QP = 25
+	m.Video.Quality = 25
 	if _, err := cfg.SaveProfile(m); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestProfilesPersistAndOrder(t *testing.T) {
 	defer st2.Close()
 	cfg2, _ := config.Load(st2)
 	ps := cfg2.Profiles()
-	if len(ps) != 2 || ps[0].Name != "Movies" || ps[0].Video.QP != 25 || ps[1].Name != "Shows" || ps[0].ID != m.ID {
+	if len(ps) != 2 || ps[0].Name != "Movies" || ps[0].Video.Quality != 25 || ps[1].Name != "Shows" || ps[0].ID != m.ID {
 		t.Fatalf("not persisted: %+v", ps)
 	}
 	if p, ok := cfg2.ProfileForCategory("tv"); !ok || p.Name != "Shows" {
@@ -89,7 +89,7 @@ func TestProfileRules(t *testing.T) {
 		"output=work":   profile("N", "c", config.DefaultEngine().WorkDir),
 	}
 	bad := profile("N", "c", "/o")
-	bad.Video.QP = 99
+	bad.Video.Quality = 99
 	cases["bad qp"] = bad
 	for name, p := range cases {
 		if _, err := cfg.SaveProfile(p); err == nil {
@@ -97,7 +97,7 @@ func TestProfileRules(t *testing.T) {
 		}
 	}
 	// editing a profile may keep its own name and category
-	a.Video.QP = 24
+	a.Video.Quality = 24
 	if _, err := cfg.SaveProfile(a); err != nil {
 		t.Fatalf("re-saving the same profile: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestMigrationFromSinglePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	ps := cfg.Profiles()
-	if len(ps) != 1 || ps[0].Name != "Default" || ps[0].Category != "holyarrs" || ps[0].Video.QP != 30 ||
+	if len(ps) != 1 || ps[0].Name != "Default" || ps[0].Category != "holyarrs" || ps[0].Video.Quality != 30 ||
 		ps[0].Video.Preset != "p5" || ps[0].Paths.OutputDir != "/out" || ps[0].Paths.ReportedOutputDir != "/media/out" {
 		t.Fatalf("profile: %+v", ps)
 	}

@@ -1,4 +1,5 @@
 import { Button, Card, Chip, Description, Input, Label, Spinner, TextField, toast } from '@heroui/react'
+import { videoSummary } from '../encoders'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api, errMsg, type Engine, type PathsReport, type Profile, type ProfilesView } from '../api'
@@ -127,7 +128,7 @@ export default function Profiles() {
 }
 
 function summary(p: Profile): string {
-  const parts = [`QP ${p.video.qp}, preset ${p.video.preset}`]
+  const parts = [videoSummary(p.video)]
   parts.push(p.audio.tracks.length > 0 ? `audio ${p.audio.tracks.map((t) => (t.layout === 'stereo' ? 'stereo' : t.layout)).join(' + ')}` : 'original audio')
   parts.push(`languages ${p.languages.keep.join(', ')}`)
   parts.push(`output ${p.paths.outputDir}`)

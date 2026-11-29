@@ -15,8 +15,35 @@ const (
 
 // Options are the run-time choices that do not come from the profile.
 type Options struct {
-	Encoder  string // nvenc (default) | software
-	HWDecode bool   // try CUDA decoding first (nvenc only)
+	// Encoder is nvenc (default) or software: software swaps every GPU encoder for its CPU
+	// counterpart, so development machines without an NVIDIA card can still encode.
+	Encoder  string
+	HWDecode bool // try CUDA decoding first (GPU encoders only)
+}
+
+// softwareStandIn is the CPU encoder that replaces a GPU one on a development machine.
+var softwareStandIn = map[string]string{"hevc_nvenc": "libx265", "h264_nvenc": "libx264", "av1_nvenc": "libsvtav1"}
+
+// effectiveEncoder is the ffmpeg encoder that really runs for a profile; standIn says it
+// is the development substitute for a GPU encoder.
+func effectiveEncoder(p config.Profile, opt Options) (id string, standIn bool) {
+	id = p.Video.Encoder
+	if opt.Encoder == EncoderSoftware {
+		if sw, ok := softwareStandIn[id]; ok {
+			return sw, true
+		}
+	}
+	return id, false
+}
+
+// useCUDA says whether CUDA decoding is tried: only when a GPU encoder is the one running.
+func useCUDA(p config.Profile, opt Options) bool {
+	if !opt.HWDecode {
+		return false
+	}
+	enc, ok := config.EncoderByID(p.Video.Encoder)
+	_, standIn := effectiveEncoder(p, opt)
+	return ok && enc.Hardware && !standIn
 }
 
 // stereoFold returns the filter that folds a surround layout down to stereo with the
@@ -74,8 +101,7 @@ func audioEncoder(codec string) string {
 // type-relative index (a:0, s:1, ...), which follows the order of plan.Audio / plan.Subs.
 func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []string {
 	a := []string{"-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-stats_period", "1"}
-	hw := opt.HWDecode && opt.Encoder != EncoderSoftware && plan.Video.Encode
-	if hw {
+	if plan.Video.Encode && useCUDA(p, opt) {
 		a = append(a, "-hwaccel", "cuda")
 	}
 	if p.Tidy.FixTimestamps {
@@ -105,18 +131,17 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 	switch {
 	case !v.Encode:
 		a = append(a, "-c:v", "copy")
-	case opt.Encoder == EncoderSoftware:
-		if vf := videoFilters(v); vf != "" {
-			a = append(a, "-vf", vf)
-		}
-		a = append(a, "-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", pixFmtSoftware(v.PixFmt),
-			"-x265-params", "log-level=error")
 	default:
 		if vf := videoFilters(v); vf != "" {
 			a = append(a, "-vf", vf)
 		}
-		a = append(a, "-c:v", "hevc_nvenc", "-preset", v.Preset, "-rc", "constqp", "-qp", strconv.Itoa(v.QP),
-			"-profile:v", v.Profile, "-pix_fmt", v.PixFmt)
+		a = append(a, videoEncoderArgs(v, p.Video, opt)...)
+	}
+	if v.Container == "mp4" {
+		a = append(a, "-movflags", "+faststart")
+		if v.Codec == config.CodecHEVC {
+			a = append(a, "-tag:v", "hvc1") // the tag Apple players need
+		}
 	}
 	if v.Encode && v.HDR {
 		a = append(a, "-color_primaries", v.ColorPrimaries, "-color_trc", v.ColorTransfer, "-colorspace", v.ColorSpace)
@@ -168,6 +193,71 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 		a = append(a, "-c:t", "copy")
 	}
 	return append(a, dst)
+}
+
+// videoEncoderArgs are the options of the video encoder: its name, then the settings of
+// the profile that this encoder understands. Pixel formats are named the NVENC way in the
+// plan (p010le) and translated for the CPU encoders.
+func videoEncoderArgs(v VideoPlan, pv config.Video, opt Options) []string {
+	p := config.Profile{Video: pv}
+	id, standIn := effectiveEncoder(p, opt)
+	a := []string{"-c:v", id}
+	pix := v.PixFmt
+	if !strings.HasSuffix(id, "_nvenc") {
+		pix = pixFmtSoftware(pix)
+	}
+	profile := func() {
+		if v.Profile != "" {
+			a = append(a, "-profile:v", v.Profile)
+		}
+	}
+	bitrate := strconv.Itoa(pv.BitrateK) + "k"
+	switch id {
+	case "hevc_nvenc", "h264_nvenc", "av1_nvenc":
+		a = append(a, "-preset", pv.Preset)
+		switch pv.RateControl {
+		case config.RateQP:
+			a = append(a, "-rc", "constqp", "-qp", strconv.Itoa(pv.Quality))
+		case config.RateCQ:
+			a = append(a, "-rc", "vbr", "-cq", strconv.Itoa(pv.Quality), "-b:v", "0")
+		default:
+			a = append(a, "-rc", "vbr", "-b:v", bitrate, "-maxrate", strconv.Itoa(pv.BitrateK*3/2)+"k", "-bufsize", strconv.Itoa(pv.BitrateK*2)+"k")
+		}
+		if pv.AQ {
+			a = append(a, "-spatial-aq", "1", "-temporal-aq", "1")
+		}
+		profile()
+	case "libx265", "libx264":
+		preset, crf := pv.Preset, strconv.Itoa(pv.Quality)
+		if standIn {
+			preset, crf = "ultrafast", "30"
+		}
+		a = append(a, "-preset", preset)
+		if pv.Tune != "" && !standIn {
+			a = append(a, "-tune", pv.Tune)
+		}
+		if pv.RateControl == config.RateBitrate && !standIn {
+			a = append(a, "-b:v", bitrate)
+		} else {
+			a = append(a, "-crf", crf)
+		}
+		profile()
+		if id == "libx265" {
+			a = append(a, "-x265-params", "log-level=error")
+		}
+	case "libsvtav1":
+		preset, crf := pv.Preset, strconv.Itoa(pv.Quality)
+		if standIn {
+			preset, crf = "12", "35"
+		}
+		a = append(a, "-preset", preset)
+		if pv.RateControl == config.RateBitrate && !standIn {
+			a = append(a, "-b:v", bitrate)
+		} else {
+			a = append(a, "-crf", crf)
+		}
+	}
+	return append(a, "-pix_fmt", pix)
 }
 
 // videoFilters returns the -vf chain for an encoded video: deinterlace first, then crop

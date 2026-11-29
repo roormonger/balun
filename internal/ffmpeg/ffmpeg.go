@@ -101,6 +101,8 @@ type Caps struct {
 	FFprobeVersion string `json:"ffprobeVersion"`
 	HEVCNvenc      bool   `json:"hevcNvenc"`
 	CUDA           bool   `json:"cuda"`
+	// Encoders lists the video encoders the profiles can use that this ffmpeg has.
+	Encoders []string `json:"encoders"`
 	// ToneMap is true when ffmpeg has the zscale and tonemap filters (HDR to SDR).
 	ToneMap bool   `json:"toneMap"`
 	Error   string `json:"error,omitempty"`
@@ -108,6 +110,16 @@ type Caps struct {
 
 // OK reports whether both programs run and ffmpeg lists the NVENC encoder and CUDA decoding.
 func (c Caps) OK() bool { return c.Error == "" && c.HEVCNvenc && c.CUDA }
+
+// HasEncoder reports whether ffmpeg has the video encoder.
+func (c Caps) HasEncoder(id string) bool {
+	for _, e := range c.Encoders {
+		if e == id {
+			return true
+		}
+	}
+	return false
+}
 
 // versionOf pulls "7.1" out of "ffmpeg version 7.1-static https://..." style output.
 func versionOf(out string) string {
@@ -142,6 +154,11 @@ func (t *Tools) Capabilities() Caps {
 		c.FFprobeVersion = versionOf(string(out))
 		if out, err = run(ctx, t.FFmpeg, "-hide_banner", "-encoders"); err == nil {
 			c.HEVCNvenc = hasWord(string(out), "hevc_nvenc")
+			for _, id := range []string{"hevc_nvenc", "h264_nvenc", "av1_nvenc", "libx265", "libx264", "libsvtav1"} {
+				if hasWord(string(out), id) {
+					c.Encoders = append(c.Encoders, id)
+				}
+			}
 		}
 		if out, err = run(ctx, t.FFmpeg, "-hide_banner", "-hwaccels"); err == nil {
 			c.CUDA = hasWord(string(out), "cuda")

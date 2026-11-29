@@ -1,3 +1,4 @@
+import type { EncoderInfo } from './encoders'
 // Types and helpers for the Go JSON API (see internal/web/server.go).
 
 export interface Job {
@@ -153,8 +154,13 @@ export interface Profile {
   files: { extensions: string[] }
   languages: { keep: string[]; keepAllIfNoMatch: boolean }
   video: {
+    encoder: string
+    rateControl: string
+    quality: number
+    bitrateK: number
     preset: string
-    qp: number
+    tune: string
+    aq: boolean
     container: string
     dolbyVision: string
     hevcSource: string
@@ -182,6 +188,8 @@ export interface ProfilesView {
   profiles: Profile[]
   engine: Engine
   defaultProfile: Profile
+  encoders: EncoderInfo[]
+  availableEncoders: string[]
   defaultEngine: Engine
   connected: boolean
   categories: string[]

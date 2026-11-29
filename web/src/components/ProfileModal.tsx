@@ -2,6 +2,7 @@ import { Button, Description, Input, Label, ListBox, Modal, Select, TextField, t
 import { useState, type ReactNode } from 'react'
 import { api, errMsg, type Profile, type ProfilesView } from '../api'
 import { AudioTrackModal, autoKbps, codecLabel, layoutLabel } from './AudioTrackModal'
+import { CODEC_NAMES, MODE_LABELS, MODE_SHORT, TUNE_LABELS, encoderDefaults, presetHint } from '../encoders'
 import { Num, Pick, Toggle } from './Form'
 
 const list = (s: string) => s.split(/[,\s]+/).filter(Boolean)
@@ -120,6 +121,12 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
       return next
     })
 
+  // The chosen encoder decides which video settings exist. An unknown id (from a newer
+  // server) falls back to the first one so the form still renders.
+  const enc = view.encoders.find((e) => e.id === p.video.encoder) ?? view.encoders[0]
+  const unavailable = !view.availableEncoders.includes(enc.id)
+  const codec = CODEC_NAMES[enc.codec]
+
   const moveTrack = (from: number, to: number) => {
     if (from === to || to < 0 || to >= p.audio.tracks.length) return
     edit((c) => {
@@ -223,15 +230,86 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
         <div className="grid gap-4 lg:grid-cols-2">
           <Box title="Video" wide>
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Num className="w-full" label="Quality (QP)" hint="Lower = better, bigger." min={10} max={40} value={p.video.qp} onChange={(v) => edit((c) => (c.video.qp = v))} />
+              <div className="lg:col-span-2">
+                <Pick
+                  className="w-full"
+                  label="Video encoder"
+                  hint={
+                    unavailable
+                      ? 'This ffmpeg does not have that encoder: jobs with this profile will fail.'
+                      : enc.hardware
+                        ? 'Runs on the NVIDIA graphics card.'
+                        : 'Runs on the CPU, Intel and AMD alike. Slower than the GPU.'
+                  }
+                  value={p.video.encoder}
+                  options={view.encoders.map((e) => ({ id: e.id, label: e.label + (view.availableEncoders.includes(e.id) ? '' : ' (not in this ffmpeg)') }))}
+                  onChange={(id) => {
+                    const e = view.encoders.find((x) => x.id === id)
+                    if (e) edit((c) => Object.assign(c.video, encoderDefaults(e)))
+                  }}
+                />
+              </div>
+              <Pick
+                className="w-full"
+                label="Container"
+                hint={p.video.container === 'mp4' ? 'Text subtitles only; no fonts.' : 'Keeps every kind of track.'}
+                value={p.video.container}
+                options={[
+                  { id: 'mkv', label: 'MKV (Matroska)' },
+                  { id: 'mp4', label: 'MP4' },
+                ]}
+                onChange={(v) => edit((c) => (c.video.container = v))}
+              />
+              <Pick
+                className="w-full"
+                label="Rate control"
+                value={p.video.rateControl}
+                options={enc.modes.map((m) => ({ id: m, label: MODE_LABELS[m] ?? m }))}
+                onChange={(v) =>
+                  edit((c) => {
+                    c.video.rateControl = v
+                    if (v === 'bitrate' && c.video.bitrateK < 200) c.video.bitrateK = 4000
+                  })
+                }
+              />
+            </div>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+              {p.video.rateControl === 'bitrate' ? (
+                <Num className="w-full" label="Video bitrate (kbps)" hint="Average; the encoder aims for it." min={200} max={200000} value={p.video.bitrateK} onChange={(v) => edit((c) => (c.video.bitrateK = v))} />
+              ) : (
+                <Num
+                  className="w-full"
+                  label={`Quality (${MODE_SHORT[p.video.rateControl] ?? 'Q'})`}
+                  hint="Lower = better, bigger."
+                  min={10}
+                  max={enc.maxQuality}
+                  value={p.video.quality}
+                  onChange={(v) => edit((c) => (c.video.quality = v))}
+                />
+              )}
               <Pick
                 className="w-full"
                 label="Encoder preset"
-                hint="p1 fastest, p7 best."
+                hint={presetHint(enc)}
                 value={p.video.preset}
-                options={['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].map((x) => ({ id: x, label: x }))}
+                options={enc.presets.map((x) => ({ id: x, label: x }))}
                 onChange={(v) => edit((c) => (c.video.preset = v))}
               />
+              {enc.tunes.length > 0 && (
+                <Pick
+                  className="w-full"
+                  label="Tuning"
+                  hint="For the kind of picture."
+                  value={p.video.tune || NONE}
+                  options={[{ id: NONE, label: 'None' }, ...enc.tunes.map((t) => ({ id: t, label: TUNE_LABELS[t] ?? t }))]}
+                  onChange={(v) => edit((c) => (c.video.tune = v === NONE ? '' : v))}
+                />
+              )}
+              {enc.hardware && (
+                <Toggle label="Adaptive quantization" description="Spends bits where the eye notices. Slightly slower." on={p.video.aq} onChange={(v) => edit((c) => (c.video.aq = v))} />
+              )}
+            </div>
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
               <Pick
                 className="w-full"
                 label="Limit height to"
@@ -248,9 +326,19 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                 ]}
                 onChange={(v) => edit((c) => (c.video.maxHeight = Number(v)))}
               />
+              <Pick
+                className="w-full"
+                label={`Files that are already ${codec}`}
+                value={p.video.hevcSource}
+                options={[
+                  { id: 'copy', label: 'Copy video, apply other changes' },
+                  { id: 'skip', label: 'Skip them entirely' },
+                ]}
+                onChange={(v) => edit((c) => (c.video.hevcSource = v))}
+              />
               <Num
                 className="w-full"
-                label="Re-encode HEVC above (Mbps)"
+                label={`Re-encode ${codec} above (Mbps)`}
                 hint="0 = never."
                 min={0}
                 max={500}
@@ -262,15 +350,18 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
               <Pick
                 className="w-full"
                 label="HDR video"
-                hint={p.video.hdrMode === 'tonemap' ? 'Converted to SDR; always re-encoded.' : 'HDR10 / HLG stays HDR (10-bit).'}
-                value={p.video.hdrMode}
-                options={[
-                  { id: 'keep', label: 'Keep HDR' },
-                  { id: 'tonemap', label: 'Tone-map to SDR' },
-                ]}
+                hint={
+                  !enc.tenBit
+                    ? `${codec} is 8-bit, so HDR is always converted to SDR.`
+                    : p.video.hdrMode === 'tonemap'
+                      ? 'Converted to SDR; always re-encoded.'
+                      : 'HDR10 / HLG stays HDR (10-bit).'
+                }
+                value={enc.tenBit ? p.video.hdrMode : 'tonemap'}
+                options={enc.tenBit ? [{ id: 'keep', label: 'Keep HDR' }, { id: 'tonemap', label: 'Tone-map to SDR' }] : [{ id: 'tonemap', label: 'Tone-map to SDR' }]}
                 onChange={(v) => edit((c) => (c.video.hdrMode = v))}
               />
-              {p.video.hdrMode === 'tonemap' && (
+              {(p.video.hdrMode === 'tonemap' || !enc.tenBit) && (
                 <Pick
                   className="w-full"
                   label="Tone-mapping curve"
@@ -284,20 +375,12 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                   onChange={(v) => edit((c) => (c.video.tonemapper = v))}
                 />
               )}
-              <Pick
-                className="w-full"
-                label="Files that are already HEVC"
-                value={p.video.hevcSource}
-                options={[
-                  { id: 'copy', label: 'Copy video, apply other changes' },
-                  { id: 'skip', label: 'Skip them entirely' },
-                ]}
-                onChange={(v) => edit((c) => (c.video.hevcSource = v))}
-              />
               <div className="flex flex-col gap-2.5">
                 <Toggle label="Crop black bars" description="Samples the picture first. Encoded files only." on={p.video.cropBars} onChange={(v) => edit((c) => (c.video.cropBars = v))} />
                 <Toggle label="Deinterlace" description="Only sources flagged as interlaced." on={p.video.deinterlace} onChange={(v) => edit((c) => (c.video.deinterlace = v))} />
-                <Toggle label="10-bit for SDR too" description="Less banding. HDR is always 10-bit." on={p.video.tenBitSdr} onChange={(v) => edit((c) => (c.video.tenBitSdr = v))} />
+                {enc.tenBit && (
+                  <Toggle label="10-bit for SDR too" description="Less banding. HDR is always 10-bit." on={p.video.tenBitSdr} onChange={(v) => edit((c) => (c.video.tenBitSdr = v))} />
+                )}
               </div>
             </div>
             <p className="text-xs text-muted">Dolby Vision files are skipped and imported as they are.</p>

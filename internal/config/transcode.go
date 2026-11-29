@@ -37,9 +37,24 @@ type Languages struct {
 
 // Video is the video policy.
 type Video struct {
-	Preset                string `json:"preset"`    // NVENC preset p1..p7
-	QP                    int    `json:"qp"`        // constant QP, lower = better quality
-	Container             string `json:"container"` // mkv
+	// Encoder is the ffmpeg video encoder (see Encoders). Empty means a profile saved
+	// before encoders could be chosen: hevc_nvenc with the old QP setting.
+	Encoder string `json:"encoder"`
+	// RateControl is qp | cq | crf | bitrate, whatever the encoder offers.
+	RateControl string `json:"rateControl"`
+	// Quality is the QP, CQ or CRF value of the mode above (lower = better and bigger).
+	Quality int `json:"quality"`
+	// BitrateK is the target video bitrate in kbps (bitrate mode only).
+	BitrateK int `json:"bitrateK"`
+	// Preset trades speed for efficiency; its values depend on the encoder.
+	Preset string `json:"preset"`
+	// Tune is an encoder tuning for the kind of picture ("" for none).
+	Tune string `json:"tune"`
+	// AQ turns on adaptive quantisation (NVENC): better quality in flat areas.
+	AQ bool `json:"aq"`
+	// LegacyQP is read from profiles saved before Quality existed.
+	LegacyQP              int    `json:"qp,omitempty"`
+	Container             string `json:"container"` // mkv | mp4
 	DolbyVision           string `json:"dolbyVision"`
 	HEVCSource            string `json:"hevcSource"` // copy | skip
 	HEVCReencodeAboveMbps int    `json:"hevcReencodeAboveMbps"`
@@ -194,7 +209,7 @@ func DefaultProfile() Profile {
 	p.Files.Extensions = []string{"mkv", "mp4", "m4v", "avi", "ts"}
 	p.Languages.Keep = []string{"eng", "und"}
 	p.Languages.KeepAllIfNoMatch = true
-	p.Video = Video{Preset: "p5", QP: 22, Container: "mkv", DolbyVision: "skip", HEVCSource: "copy"}
+	p.Video = DefaultVideoFor(Video{Container: "mkv", DolbyVision: "skip", HEVCSource: "copy"}, "hevc_nvenc")
 	p.Subtitles.Mode = "keep"
 	p.Video.HDRMode, p.Video.Tonemapper = "keep", "hable"
 	p.Audio.KeepOthers = true
@@ -216,9 +231,8 @@ func DefaultEngine() Engine {
 }
 
 var (
-	extRe    = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
-	langRe   = regexp.MustCompile(`^[a-z]{2,3}$`)
-	presetRe = regexp.MustCompile(`^p[1-7]$`)
+	extRe  = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
+	langRe = regexp.MustCompile(`^[a-z]{2,3}$`)
 )
 
 func oneOf(v string, allowed ...string) bool {
@@ -286,12 +300,8 @@ func (p *Profile) Validate() error {
 		return errors.New("list at least one file extension to process")
 	case len(p.Languages.Keep) == 0:
 		return errors.New("list at least one language to keep (for example eng, und)")
-	case !presetRe.MatchString(p.Video.Preset):
-		return errors.New("preset must be p1 (fastest) to p7 (best quality)")
-	case p.Video.QP < 10 || p.Video.QP > 40:
-		return errors.New("QP must be between 10 and 40 (lower is better quality and a bigger file)")
-	case !oneOf(p.Video.Container, "mkv"):
-		return errors.New("only the mkv container is supported")
+	case !oneOf(p.Video.Container, "mkv", "mp4"):
+		return errors.New("the container must be mkv or mp4")
 	case !oneOf(p.Video.DolbyVision, "skip"):
 		return errors.New("Dolby Vision files can only be skipped for now")
 	case !oneOf(p.Video.HEVCSource, "copy", "skip"):
@@ -313,6 +323,9 @@ func (p *Profile) Validate() error {
 	case !oneOf(p.Verify.FullDecode, "full", "sample", "off"):
 		return errors.New("verify mode must be 'full', 'sample' or 'off'")
 	}
+	if err := p.Video.validateEncoder(); err != nil {
+		return err
+	}
 	for i := range p.Audio.Tracks {
 		if err := p.Audio.Tracks[i].validate(i + 1); err != nil {
 			return err
@@ -329,6 +342,50 @@ func (p *Profile) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (v *Video) validateEncoder() error {
+	enc, ok := EncoderByID(v.Encoder)
+	if !ok {
+		return errors.New("choose a video encoder from the list")
+	}
+	switch {
+	case !enc.HasMode(v.RateControl):
+		return fmt.Errorf("%s does not offer the “%s” rate control", enc.Label, v.RateControl)
+	case v.RateControl != RateBitrate && (v.Quality < 10 || v.Quality > enc.MaxQuality):
+		return fmt.Errorf("quality must be between 10 and %d (lower is better quality and a bigger file)", enc.MaxQuality)
+	case v.RateControl == RateBitrate && (v.BitrateK < 200 || v.BitrateK > 200000):
+		return errors.New("the video bitrate must be between 200 and 200000 kbps")
+	case !oneOf(v.Preset, enc.Presets...):
+		return fmt.Errorf("“%s” is not a preset of %s", v.Preset, enc.Label)
+	case v.Tune != "" && !oneOf(v.Tune, enc.Tunes...):
+		return fmt.Errorf("“%s” is not a tuning of %s", v.Tune, enc.Label)
+	}
+	return nil
+}
+
+// upgrade fills in what profiles saved before the encoder choice lack.
+func (v *Video) upgrade() {
+	if v.Encoder == "" {
+		def := DefaultVideoFor(*v, "hevc_nvenc")
+		v.Encoder, v.RateControl = def.Encoder, RateQP
+		v.Preset = firstOr(v.Preset, def.Preset)
+		v.Quality = def.Quality
+	}
+	if v.LegacyQP != 0 { // an old policy saved on top of the defaults
+		v.Quality = v.LegacyQP
+	}
+	v.LegacyQP = 0
+	if v.Container == "" {
+		v.Container = "mkv"
+	}
+}
+
+func firstOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func (t *AudioTrack) validate(n int) error {
@@ -355,9 +412,13 @@ func (t *AudioTrack) validate(n int) error {
 	return nil
 }
 
+// Upgrade fills in settings that profiles saved by older versions lack.
+func (p *Profile) Upgrade() { p.upgrade() }
+
 // upgrade turns the old single stereo setting into an audio track list: the same behaviour
 // as before (the original tracks stay, one stereo AAC track is added first).
 func (p *Profile) upgrade() {
+	p.Video.upgrade()
 	if p.Audio.Tracks != nil {
 		p.LegacyStereo = nil
 		return
