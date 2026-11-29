@@ -222,3 +222,42 @@ func TestBackendDownNeverLeaksTheRealKey(t *testing.T) {
 		}
 	}
 }
+
+// With several SABnzbds, /<id>/api (and /<id>/sabnzbd/api) reaches that one; plain /api reaches
+// the first enabled one.
+func TestRoutesToTheClientNamedInThePath(t *testing.T) {
+	e := setup(t)
+	second := testutil.NewFakeSab()
+	t.Cleanup(second.Close)
+	second.Categories = []string{"*", "anime"}
+	if err := e.cfg.Update(func(s *config.Settings) {
+		s.PutSab(config.Sab{Name: "Second", URL: second.URL, APIKey: testutil.SabKey})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cats := "mode=get_cats&output=json&apikey=" + holyKey
+	for path, want := range map[string]string{
+		"/api?" + cats:                "movies",
+		"/sab/api?" + cats:            "movies",
+		"/second/api?" + cats:         "anime",
+		"/second/sabnzbd/api?" + cats: "anime",
+	} {
+		if code, body, _ := e.get(t, path); code != 200 || !strings.Contains(body, want) {
+			t.Fatalf("%s: %d %s, want %q", path, code, body, want)
+		}
+	}
+	// the key is still checked, an unknown id is not an API path, and a disabled client is unavailable
+	if code, _, _ := e.get(t, "/second/api?mode=queue&apikey=wrong"); code != http.StatusForbidden {
+		t.Fatalf("wrong key: %d", code)
+	}
+	if code, _, _ := e.get(t, "/nope/api?"+cats); code != http.StatusNotFound {
+		t.Fatalf("unknown id: %d", code)
+	}
+	e.cfg.Update(func(s *config.Settings) { s.Sabs[0].Disabled = true })
+	if code, body, _ := e.get(t, "/api?"+cats); code != 200 || !strings.Contains(body, "anime") {
+		t.Fatalf("default after disabling the first: %d %s", code, body)
+	}
+	if code, _, _ := e.get(t, "/sab/api?"+cats); code != http.StatusServiceUnavailable {
+		t.Fatalf("disabled client by id: %d", code)
+	}
+}
