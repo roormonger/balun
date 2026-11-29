@@ -4,6 +4,7 @@ import { Link, Navigate, NavLink, Route, Routes } from 'react-router'
 import { api, AUTH_REQUIRED_EVENT, type AuthStatus } from './api'
 import Health from './pages/Health'
 import Jobs from './pages/Jobs'
+import logo from './assets/logo.png'
 import Login from './pages/Login'
 import Profiles from './pages/Profiles'
 import RequestLog from './pages/RequestLog'
@@ -57,7 +58,10 @@ export default function App() {
     <div className="min-h-screen">
       <header className="border-b border-separator bg-surface">
         <div className="flex h-14 items-center gap-8 px-6">
-          <span className="text-base font-semibold">Holy Transcode</span>
+          <span className="flex items-center gap-2 text-base font-semibold">
+            <img src={logo} alt="" className="size-8" />
+            Holy Transcode
+          </span>
           <nav className="flex gap-1">
             {links.map((l) => (
               <NavLink
