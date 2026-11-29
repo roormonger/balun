@@ -92,6 +92,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			m.logf(j.ID, store.LevelWarn, "queue", "the app stopped while this job was running; it starts over")
 		}
 	}
+	m.sweepWork() // before any job starts: the folders it removes are not in use
 	m.pool.Start(ctx)
 	go m.purgeLoop(ctx)
 	for _, j := range jobs {

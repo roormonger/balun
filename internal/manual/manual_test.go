@@ -525,3 +525,45 @@ func TestExternalSubtitlesAreEmbeddedOrKept(t *testing.T) {
 		t.Fatalf("keep must not embed: %d tracks", len(oi.Subtitles()))
 	}
 }
+
+func TestStartSweepsWhatAKilledRunLeftBehind(t *testing.T) {
+	e := setup(t, false)
+	work := filepath.Join(e.root, "work", "manual-7")
+	other := filepath.Join(e.root, "work", "keep-me")
+	out := filepath.Join(e.root, "profile-out", "Show")
+	for _, d := range []string{work, other, out} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	partial := filepath.Join(out, ".balun-Show.S01E01.mkv.partial")
+	real := filepath.Join(out, "Show.S01E01.mkv")
+	for _, f := range []string{filepath.Join(work, "x.mkv"), partial, real} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := e.m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); e.m.Stop() })
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Fatal("the working folder of an interrupted job must be removed")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("folders that are not a job's must stay")
+	}
+	for i := 0; i < 100; i++ { // the output folders are swept in the background
+		if _, err := os.Stat(partial); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Fatal("a half-copied result must be removed")
+	}
+	if _, err := os.Stat(real); err != nil {
+		t.Fatal("a finished result must stay")
+	}
+}
