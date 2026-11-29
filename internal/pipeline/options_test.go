@@ -68,3 +68,27 @@ func TestTidyAndNormalizeArgs(t *testing.T) {
 		t.Errorf("both normalisers: %s", args)
 	}
 }
+
+func TestToneMap(t *testing.T) {
+	hdr := ffmpeg.Stream{Type: "video", Codec: "hevc", Width: 3840, Height: 2160, PixFmt: "yuv420p10le",
+		ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", ColorSpace: "bt2020nc"}
+	in := info(hdr, audio("ac3", "eng", 2, "stereo"))
+	if pl := MakePlan(in, profile()); pl.Video.Encode || !pl.Video.HDR || pl.Video.ToneMap {
+		t.Fatalf("default keeps HDR: %+v", pl.Video)
+	}
+	p := profile()
+	p.Video.HDRMode, p.Video.Tonemapper = "tonemap", "mobius"
+	pl := MakePlan(in, p)
+	if !pl.Video.ToneMap || pl.Video.HDR || !pl.Video.Encode || pl.Video.PixFmt != "yuv420p" || pl.Video.Profile != "main" {
+		t.Fatalf("tonemap plan: %+v", pl.Video)
+	}
+	args := strings.Join(BuildArgs("in.mkv", "out.mkv", pl, p, Options{Encoder: EncoderNVENC}), " ")
+	for _, want := range []string{"setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc", "tonemap=tonemap=mobius", "format=yuv420p ", "-color_trc bt709", "-pix_fmt yuv420p"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("missing %q in %s", want, args)
+		}
+	}
+	if strings.Contains(args, "smpte2084 -colorspace") {
+		t.Errorf("HDR tags kept: %s", args)
+	}
+}

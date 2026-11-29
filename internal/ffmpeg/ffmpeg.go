@@ -101,7 +101,9 @@ type Caps struct {
 	FFprobeVersion string `json:"ffprobeVersion"`
 	HEVCNvenc      bool   `json:"hevcNvenc"`
 	CUDA           bool   `json:"cuda"`
-	Error          string `json:"error,omitempty"`
+	// ToneMap is true when ffmpeg has the zscale and tonemap filters (HDR to SDR).
+	ToneMap bool   `json:"toneMap"`
+	Error   string `json:"error,omitempty"`
 }
 
 // OK reports whether both programs run and ffmpeg lists the NVENC encoder and CUDA decoding.
@@ -143,6 +145,9 @@ func (t *Tools) Capabilities() Caps {
 		}
 		if out, err = run(ctx, t.FFmpeg, "-hide_banner", "-hwaccels"); err == nil {
 			c.CUDA = hasWord(string(out), "cuda")
+		}
+		if out, err = run(ctx, t.FFmpeg, "-hide_banner", "-filters"); err == nil {
+			c.ToneMap = hasWord(string(out), "zscale") && hasWord(string(out), "tonemap")
 		}
 		t.caps = c
 	})

@@ -44,6 +44,12 @@ type VideoPlan struct {
 	Deinterlace bool   `json:"deinterlace,omitempty"`
 	Crop        string `json:"crop,omitempty"` // a crop filter, set after black bars are detected
 	MaxHeight   int    `json:"maxHeight,omitempty"`
+	// ToneMap converts HDR to SDR; SrcTransfer/SrcPrimaries/SrcMatrix describe the source.
+	ToneMap      bool   `json:"toneMap,omitempty"`
+	Tonemapper   string `json:"tonemapper,omitempty"`
+	SrcTransfer  string `json:"srcTransfer,omitempty"`
+	SrcPrimaries string `json:"srcPrimaries,omitempty"`
+	SrcMatrix    string `json:"srcMatrix,omitempty"`
 	// Colour tags carried over for HDR.
 	ColorPrimaries string `json:"colorPrimaries,omitempty"`
 	ColorTransfer  string `json:"colorTransfer,omitempty"`
@@ -214,10 +220,21 @@ func MakePlan(info *ffmpeg.Info, p config.Profile) Plan {
 			plan.Notes = append(plan.Notes, fmt.Sprintf("HEVC source taller than %dp is re-encoded to shrink it", p.Video.MaxHeight))
 		}
 	}
+	isHDR := v.HDR10() || v.ColorTransfer == "arib-std-b67"
+	if isHDR && p.Video.HDRMode == "tonemap" {
+		plan.Video.ToneMap, plan.Video.Tonemapper = true, p.Video.Tonemapper
+		plan.Video.SrcTransfer = v.ColorTransfer
+		plan.Video.SrcPrimaries = firstNonEmpty(v.ColorPrimaries, "bt2020")
+		plan.Video.SrcMatrix = firstNonEmpty(v.ColorSpace, "bt2020nc")
+		if !plan.Video.Encode {
+			plan.Video.Encode = true
+			plan.Notes = append(plan.Notes, "HDR source is re-encoded to be tone-mapped to SDR")
+		}
+	}
 	if plan.Video.Encode && p.Video.Deinterlace && v.Interlaced {
 		plan.Video.Deinterlace = true
 	}
-	if v.HDR10() || v.ColorTransfer == "arib-std-b67" {
+	if isHDR && !plan.Video.ToneMap {
 		plan.Video.HDR = true
 		plan.Video.Profile, plan.Video.PixFmt = "main10", "p010le"
 		plan.Video.ColorPrimaries = firstNonEmpty(v.ColorPrimaries, "bt2020")
@@ -344,6 +361,8 @@ func (p Plan) Describe() []string {
 	switch {
 	case !v.Encode:
 		out = append(out, "video: copied as it is (already HEVC)")
+	case v.ToneMap:
+		out = append(out, fmt.Sprintf("video: tone-map HDR to SDR (%s), encode to HEVC %s, QP %d, preset %s", v.Tonemapper, map[bool]string{true: "10-bit", false: "8-bit"}[v.PixFmt == "p010le"], v.QP, v.Preset))
 	case v.HDR:
 		out = append(out, fmt.Sprintf("video: encode to HEVC 10-bit HDR, QP %d, preset %s", v.QP, v.Preset))
 	case v.PixFmt == "p010le":

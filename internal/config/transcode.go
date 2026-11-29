@@ -50,6 +50,11 @@ type Video struct {
 	CropBars bool `json:"cropBars"`
 	// Deinterlace runs yadif on sources flagged as interlaced (encoded files only).
 	Deinterlace bool `json:"deinterlace"`
+	// HDRMode is what happens to HDR10 / HLG video: keep (stay HDR) or tonemap (convert
+	// to SDR for screens and clients that cannot show HDR). Empty means keep.
+	HDRMode string `json:"hdrMode"`
+	// Tonemapper is the tone-mapping curve used when HDRMode is tonemap.
+	Tonemapper string `json:"tonemapper"` // hable | mobius | reinhard
 	// TenBitSDR encodes SDR as 10-bit too: less banding, slightly smaller files.
 	TenBitSDR bool `json:"tenBitSdr"`
 }
@@ -147,6 +152,7 @@ func DefaultProfile() Profile {
 	p.Languages.KeepAllIfNoMatch = true
 	p.Video = Video{Preset: "p5", QP: 22, Container: "mkv", DolbyVision: "skip", HEVCSource: "copy"}
 	p.Subtitles.Mode = "keep"
+	p.Video.HDRMode, p.Video.Tonemapper = "keep", "hable"
 	p.Stereo = Stereo{
 		Enabled: true, BitrateK: 192, Title: "English Stereo (AAC)",
 		MakeDefault: true, PlaceFirst: true, SkipIfEnglishExist: true, Downmix: "dialogue_boost",
@@ -206,8 +212,14 @@ func (p *Profile) Validate() error {
 	p.Files.Extensions = cleanList(p.Files.Extensions, ".")
 	p.Languages.Keep = cleanList(p.Languages.Keep, "")
 	p.Stereo.Title = strings.TrimSpace(p.Stereo.Title)
-	if p.Subtitles.Mode == "" { // profiles saved before this setting existed
+	if p.Subtitles.Mode == "" { // profiles saved before these settings existed
 		p.Subtitles.Mode = "keep"
+	}
+	if p.Video.HDRMode == "" {
+		p.Video.HDRMode = "keep"
+	}
+	if p.Video.Tonemapper == "" {
+		p.Video.Tonemapper = "hable"
 	}
 
 	switch {
@@ -243,6 +255,10 @@ func (p *Profile) Validate() error {
 		return errors.New("the HEVC re-encode threshold must be between 0 (never) and 500 Mbps")
 	case !oneOf(strconv.Itoa(p.Video.MaxHeight), "0", "480", "576", "720", "1080", "1440", "2160"):
 		return errors.New("the maximum height must be one of 480, 576, 720, 1080, 1440, 2160, or 0 for no limit")
+	case !oneOf(p.Video.HDRMode, "keep", "tonemap"):
+		return errors.New("HDR handling must be 'keep' or 'tonemap'")
+	case !oneOf(p.Video.Tonemapper, "hable", "mobius", "reinhard"):
+		return errors.New("the tone-mapping curve must be hable, mobius or reinhard")
 	case !oneOf(p.Subtitles.Mode, "keep", "text_only", "none"):
 		return errors.New("subtitles must be 'keep', 'text_only' or 'none'")
 	case p.Stereo.BitrateK < 64 || p.Stereo.BitrateK > 640:

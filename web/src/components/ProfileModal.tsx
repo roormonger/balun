@@ -243,7 +243,32 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                 onChange={(v) => edit((c) => (c.video.hevcReencodeAboveMbps = v))}
               />
             </div>
-            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Pick
+                className="w-full"
+                label="HDR video"
+                hint={p.video.hdrMode === 'tonemap' ? 'Converted to SDR; always re-encoded.' : 'HDR10 / HLG stays HDR (10-bit).'}
+                value={p.video.hdrMode}
+                options={[
+                  { id: 'keep', label: 'Keep HDR' },
+                  { id: 'tonemap', label: 'Tone-map to SDR' },
+                ]}
+                onChange={(v) => edit((c) => (c.video.hdrMode = v))}
+              />
+              {p.video.hdrMode === 'tonemap' && (
+                <Pick
+                  className="w-full"
+                  label="Tone-mapping curve"
+                  hint="Hable suits most films."
+                  value={p.video.tonemapper}
+                  options={[
+                    { id: 'hable', label: 'Hable (filmic)' },
+                    { id: 'mobius', label: 'Mobius (keeps colours)' },
+                    { id: 'reinhard', label: 'Reinhard (soft)' },
+                  ]}
+                  onChange={(v) => edit((c) => (c.video.tonemapper = v))}
+                />
+              )}
               <Pick
                 className="w-full"
                 label="Files that are already HEVC"
@@ -263,8 +288,28 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
             <p className="text-xs text-muted">Dolby Vision files are skipped and imported as they are.</p>
           </Panel>
 
-          <Panel id="audio" title="Stereo audio track" summary={p.stereo.enabled ? `AAC ${p.stereo.bitrateK} kbps` : 'off'}>
-            <Toggle label="Add a stereo AAC track" description="So clients on stereo systems never make your media server transcode." on={p.stereo.enabled} onChange={(v) => edit((c) => (c.stereo.enabled = v))} />
+          <Panel id="audio" title="Audio" summary={p.stereo.enabled ? `keep originals + stereo AAC ${p.stereo.bitrateK} kbps` : 'keep originals'}>
+            <div className="rounded-lg bg-default/50 p-3 text-sm">
+              <p className="mb-2 font-medium">What the output file gets</p>
+              <div className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
+                <p>
+                  <span className="font-medium">Source has surround (5.1 or more):</span>{' '}
+                  {p.stereo.enabled
+                    ? 'two tracks. The original surround track is kept untouched, plus a new stereo AAC track made from it.'
+                    : 'the original tracks, untouched.'}
+                </p>
+                <p>
+                  <span className="font-medium">Source is stereo or mono only:</span> the original tracks, untouched. A surround track is never
+                  made up from stereo.
+                </p>
+              </div>
+            </div>
+            <Toggle
+              label="Add a stereo AAC track next to the surround one"
+              description="So clients on stereo systems never make your media server transcode. Built from the best English (or untagged) surround track."
+              on={p.stereo.enabled}
+              onChange={(v) => edit((c) => (c.stereo.enabled = v))}
+            />
             {p.stereo.enabled && (
               <>
                 <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">

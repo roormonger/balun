@@ -135,6 +135,11 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 			req.log(store.LevelInfo, "plan", "no black bars worth cropping")
 		}
 	}
+	if plan.Video.ToneMap && !tools.Capabilities().ToneMap {
+		err := errors.New("this ffmpeg build has no zscale/tonemap filters, so HDR cannot be tone-mapped (turn that option off or use a full ffmpeg build)")
+		req.log(store.LevelError, "plan", "%v", err)
+		return res, err
+	}
 	res.Plan = plan
 	for _, l := range plan.Describe() {
 		req.log(store.LevelInfo, "plan", "%s", l)

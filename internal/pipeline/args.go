@@ -99,6 +99,9 @@ func BuildArgs(src, dst string, plan Plan, p config.Profile, opt Options) []stri
 	if v.Encode && v.HDR {
 		a = append(a, "-color_primaries", v.ColorPrimaries, "-color_trc", v.ColorTransfer, "-colorspace", v.ColorSpace)
 	}
+	if v.Encode && v.ToneMap {
+		a = append(a, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
+	}
 
 	// Audio.
 	for i, au := range plan.Audio {
@@ -162,7 +165,28 @@ func videoFilters(v VideoPlan) string {
 	if v.MaxHeight > 0 {
 		f = append(f, "scale=-2:'min(ih,"+strconv.Itoa(v.MaxHeight)+")'")
 	}
+	if v.ToneMap {
+		f = append(f, toneMapFilter(v))
+	}
 	return strings.Join(f, ",")
+}
+
+// toneMapFilter converts HDR (PQ or HLG, BT.2020) to SDR BT.709 in linear light, which
+// needs ffmpeg's zscale (libzimg) and tonemap filters. It runs last so crop and scale
+// have already shrunk the picture.
+func toneMapFilter(v VideoPlan) string {
+	tin := v.SrcTransfer
+	if tin == "" {
+		tin = "smpte2084"
+	}
+	out := "yuv420p"
+	if v.PixFmt == "p010le" {
+		out = "yuv420p10le"
+	}
+	// setparams makes sure zscale knows the source colours even when the file's tags are partial.
+	return "setparams=color_primaries=" + v.SrcPrimaries + ":color_trc=" + tin + ":colorspace=" + v.SrcMatrix + "," +
+		"zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=" + v.Tonemapper + ":desat=0," +
+		"zscale=t=bt709:m=bt709:r=tv,format=" + out
 }
 
 // pixFmtSoftware maps the NVENC pixel format name to the one libx265 takes.

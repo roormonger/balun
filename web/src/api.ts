@@ -152,6 +152,8 @@ export interface Profile {
     cropBars: boolean
     deinterlace: boolean
     tenBitSdr: boolean
+    hdrMode: string
+    tonemapper: string
   }
   audio: { dropCommentary: boolean }
   subtitles: { mode: string }
