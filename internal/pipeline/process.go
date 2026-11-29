@@ -209,7 +209,11 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		req.log(store.LevelInfo, "encode", "%s", quoteArgs("ffmpeg", args))
 		began := time.Now()
 		mark := 0.25
-		err := runFFmpeg(ctx, tools.FFmpeg, args, info.Duration, totalFrames, func(f float64) {
+		var stop func(string) bool
+		if hw {
+			stop = hwDecodeBroken // the GPU cannot decode this video: do not wait for the whole file to fail
+		}
+		err := runFFmpegWatch(ctx, tools.FFmpeg, args, info.Duration, totalFrames, func(f float64) {
 			req.progress(f*encodeFrac, "encoding")
 			if f >= mark && mark < 1 {
 				el := time.Since(began)
@@ -220,7 +224,7 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 				req.log(store.LevelInfo, "encode", "%.0f%% done after %s%s", mark*100, el.Round(time.Second), speed)
 				mark += 0.25
 			}
-		})
+		}, stop)
 		if err == nil {
 			el := time.Since(began).Round(time.Second)
 			req.log(store.LevelInfo, "encode", "ffmpeg finished in %s", el)

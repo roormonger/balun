@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"balun/internal/ffmpeg"
 )
@@ -69,10 +71,53 @@ func (e *runError) Error() string { return e.msg }
 // whichever is further: the timestamp can stand still for minutes while the muxer waits for a
 // sparse stream (many subtitle tracks), but the frame count keeps moving. It stops when ctx is cancelled.
 func runFFmpeg(ctx context.Context, ffmpegPath string, args []string, durationSec, totalFrames float64, onProgress func(float64)) error {
+	return runFFmpegWatch(ctx, ffmpegPath, args, durationSec, totalFrames, onProgress, nil)
+}
+
+// hwDecodeBroken says whether ffmpeg's messages show that the GPU cannot decode this video. ffmpeg
+// keeps going after printing them, failing every packet, and gives up only at the end of the file.
+func hwDecodeBroken(stderr string) bool {
+	for _, m := range []string{
+		"doesn't support hardware accelerated",
+		"Hardware is lacking required capabilities",
+		"hwaccel initialisation returned error",
+		"Failed setup for format cuda",
+	} {
+		if strings.Contains(stderr, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// runFFmpegWatch is runFFmpeg that also stops ffmpeg as soon as stop(stderr so far) says so, which
+// is then reported as a failure with what ffmpeg had said.
+func runFFmpegWatch(ctx context.Context, ffmpegPath string, args []string, durationSec, totalFrames float64, onProgress func(float64), stop func(stderr string) bool) error {
+	cctx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 	name, full := lowPriority(ffmpegPath, args)
-	cmd := exec.CommandContext(ctx, name, full...)
+	cmd := exec.CommandContext(cctx, name, full...)
 	stderr := &tailBuffer{}
 	cmd.Stderr = stderr
+	var stopped atomic.Bool
+	if stop != nil {
+		go func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-cctx.Done():
+					return
+				case <-t.C:
+					if stop(stderr.String()) {
+						stopped.Store(true)
+						cancelRun()
+						return
+					}
+				}
+			}
+		}()
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -111,6 +156,9 @@ func runFFmpeg(ctx context.Context, ffmpegPath string, args []string, durationSe
 			return ctx.Err()
 		}
 		tail := stderr.String()
+		if stopped.Load() {
+			return &runError{msg: "ffmpeg was stopped early: " + lastLines(tail, 3), tail: lastLines(tail, 12, "\n")}
+		}
 		msg := ffmpeg.Explain(tail)
 		if msg == "" {
 			msg = err.Error()

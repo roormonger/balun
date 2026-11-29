@@ -154,3 +154,12 @@ func TestWhatToDoWithAResultThatIsNotSmaller(t *testing.T) {
 		t.Error("words")
 	}
 }
+
+func TestHWDecodeBroken(t *testing.T) {
+	if !hwDecodeBroken("[av1 @ 0x1] Your platform doesn't support hardware accelerated AV1 decoding.\n") {
+		t.Fatal("the AV1 message must be recognised")
+	}
+	if hwDecodeBroken("[mp4 @ 0x1] moov atom not found\n") {
+		t.Fatal("an unrelated error is not a decoder problem")
+	}
+}
