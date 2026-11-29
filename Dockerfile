@@ -31,8 +31,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /ff/ffmpeg /ff/ffprobe /usr/local/bin/
 COPY --from=build /out/holytranscode /holytranscode
-ENV DATA_DIR=/data WEB_LISTEN=:8080 QBIT_LISTEN=:8081 SAB_LISTEN=:8082 \
+ENV DATA_DIR=/data WEB_LISTEN=:8080 BACKEND_LISTEN=:8081 \
     NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 VOLUME /data
-EXPOSE 8080 8081 8082
+EXPOSE 8080 8081
 ENTRYPOINT ["/holytranscode"]

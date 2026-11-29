@@ -1,0 +1,93 @@
+package web_test
+
+import (
+	"strings"
+	"testing"
+
+	"holytranscode/internal/testutil"
+)
+
+func TestInstallDownloaderInHolyArrs(t *testing.T) {
+	srv, _, _ := setup(t)
+	api := srv.URL + "/api"
+	f := testutil.NewFakeHolyArrs("")
+	defer f.Close()
+
+	form := map[string]any{"kind": "sab", "url": "http://holy-transcode:8080/sab", "category": "tv", "apply": true}
+
+	// no HolyArrs connection yet
+	if code, out := call(t, "POST", api+"/holyarrs/downloader", form); code != 400 || !strings.Contains(out["_raw"].(string), "connect to the HolyArrs API") {
+		t.Fatalf("no connection: %d %v", code, out["_raw"])
+	}
+	if code, _ := call(t, "PUT", api+"/holyarrs", map[string]string{"url": f.URL, "apiKey": testutil.HolyArrsKey}); code != 200 {
+		t.Fatal("save the connection")
+	}
+	// no credentials for HolyArrs yet
+	if code, out := call(t, "POST", api+"/holyarrs/downloader", form); code != 400 || !strings.Contains(out["_raw"].(string), "API key for HolyArrs") {
+		t.Fatalf("no emulated key: %d %v", code, out["_raw"])
+	}
+	call(t, "PUT", api+"/clients/emulated-sab", map[string]string{"apiKey": "sabkey123"})
+	call(t, "PUT", api+"/clients/emulated", map[string]string{"apiKey": "qbtkey456"})
+
+	// bad address / category
+	for _, bad := range []map[string]any{
+		{"kind": "sab", "url": "holy-transcode:8080", "category": "tv"},
+		{"kind": "sab", "url": "http://u:p@host:1/sab", "category": "tv"},
+		{"kind": "sab", "url": "http://host:1/sab", "category": ""},
+		{"kind": "sab", "url": "http://host:1/sab", "category": "a/b"},
+		{"kind": "nzbget", "url": "http://host:1", "category": "tv"},
+	} {
+		if code, _ := call(t, "POST", api+"/holyarrs/downloader", bad); code != 400 {
+			t.Fatalf("%v: %d", bad, code)
+		}
+	}
+
+	// a preview sends nothing
+	form["apply"] = false
+	code, out := call(t, "POST", api+"/holyarrs/downloader", form)
+	if code != 200 || out["action"] != "create" || out["applied"] != false || len(f.Bodies) != 0 {
+		t.Fatalf("preview: %d %v bodies=%d", code, out["_raw"], len(f.Bodies))
+	}
+	if strings.Contains(out["_raw"].(string), "sabkey123") {
+		t.Fatal("the preview must not show the secret")
+	}
+
+	// apply creates, with the secret in the request to HolyArrs only
+	form["apply"] = true
+	code, out = call(t, "POST", api+"/holyarrs/downloader", form)
+	if code != 200 || out["action"] != "create" || out["applied"] != true || out["testOk"] != true || len(f.Bodies) != 1 {
+		t.Fatalf("create: %d %v", code, out["_raw"])
+	}
+	if strings.Contains(out["_raw"].(string), "sabkey123") {
+		t.Fatal("the answer must not carry the secret")
+	}
+	b := f.Bodies[0]
+	if b["kind"] != "sabnzbd" || b["secret"] != "sabkey123" || b["category"] != "tv" || b["url"] != "http://holy-transcode:8080/sab" ||
+		b["clear_finished"] != true || b["writable"] != true || b["own_only"] != true || b["allow_local_network"] != true {
+		t.Fatalf("body: %v", b)
+	}
+
+	// a second apply updates the same downloader (a new category), and creates no duplicate
+	form["category"] = "tv-hd"
+	code, out = call(t, "POST", api+"/holyarrs/downloader", form)
+	if code != 200 || out["action"] != "update" || len(f.Downloaders) != 1 || f.Downloaders[0]["category"] != "tv-hd" {
+		t.Fatalf("update: %d %v downloaders=%v", code, out["_raw"], f.Downloaders)
+	}
+
+	// qBittorrent: the API key, no user name, and Remove after seeding on
+	code, out = call(t, "POST", api+"/holyarrs/downloader", map[string]any{"kind": "qbit", "url": "http://holy-transcode:8080/qbit", "category": "movies", "apply": true})
+	if code != 200 || out["action"] != "create" || len(f.Downloaders) != 2 {
+		t.Fatalf("qbit: %d %v", code, out["_raw"])
+	}
+	q := f.Bodies[len(f.Bodies)-1]
+	seed, _ := q["after_seeding"].(map[string]any)
+	if q["kind"] != "qbittorrent" || q["secret"] != "qbtkey456" || q["username"] != "" || seed["remove"] != true || seed["delete_files"] != false {
+		t.Fatalf("qbit body: %v", q)
+	}
+
+	// HolyArrs refusing the key is explained in plain words
+	f.ForbidRoutes["/downloaders"] = true
+	if code, out = call(t, "POST", api+"/holyarrs/downloader", form); code != 502 || !strings.Contains(out["_raw"].(string), "listing downloaders") {
+		t.Fatalf("forbidden: %d %v", code, out["_raw"])
+	}
+}

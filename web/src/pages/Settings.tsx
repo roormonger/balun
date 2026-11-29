@@ -2,6 +2,7 @@ import { Button, Card, Chip, Input, Label, Modal, Spinner, TextField, toast } fr
 import { createContext, useContext, useEffect, useState, type FormEvent } from 'react'
 import { api, errMsg, type AuthStatus, type ClientsView, type SecretKeyStatus, type HolyArrsReport, type HolyArrsView, type LogSettingsView, type PathRule, type PathsReport, type RevealedSecrets } from '../api'
 import { Num, Pick } from '../components/Form'
+import { InstallDialog } from '../components/InstallDialog'
 import { MappingResult } from '../components/PathChecks'
 import { usePoll } from '../usePoll'
 import { ErrorAlert } from './Jobs'
@@ -375,20 +376,30 @@ function SabCard({ view, onView }: { view: ClientsView; onView: (v: ClientsView)
   )
 }
 
-// The addresses HolyArrs can use for an emulated client. The GUI's own address works with a
-// path (so one port is enough); the dedicated port is the fallback if HolyArrs does not
-// accept an address with a path.
-function Addresses({ paths, port, hostName }: { paths: string[]; port: string; hostName: string }) {
-  const here = `${window.location.protocol}//${window.location.host}`
-  const items = [...paths.map((p) => here + p), ...(port ? [`${window.location.protocol}//${hostName}:${port}`] : [])]
+// The one address HolyArrs uses for both emulated clients: the backend port, no path.
+const backendUrl = (f: { host: string; port: string }) => `${window.location.protocol}//${f.host}:${f.port}`
+
+function Address({ front }: { front: { host: string; port: string } }) {
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <span>Address (any one):</span>
-      {items.map((a) => (
-        <Mono key={a}>{a}</Mono>
-      ))}
-      <span className="text-xs text-muted">In Docker, use the container name as the host. If HolyArrs rejects a path, use the plain address.</span>
+      <span>Address:</span>
+      <Mono>{backendUrl(front)}</Mono>
+      <span className="text-xs text-muted">The same for qBittorrent and SABnzbd. In Docker, use the container name as the host.</span>
     </div>
+  )
+}
+
+function InstallButton({ kind, label, front }: { kind: 'qbit' | 'sab'; label: string; front: { host: string; port: string } }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button variant="secondary" onPress={() => setOpen(true)}>
+        Install in HolyArrs
+      </Button>
+      {open && (
+        <InstallDialog kind={kind} label={label} defaultUrl={backendUrl(front)} onClose={() => setOpen(false)} />
+      )}
+    </>
   )
 }
 
@@ -408,7 +419,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
       <Card.Content className="flex flex-col gap-5">
         <div className="flex flex-col gap-3">
           <Heading>qBittorrent downloader</Heading>
-          <Addresses paths={['/qbit', '']} port={view.front.port} hostName={view.front.host} />
+          <Address front={view.front} />
           <TextField value={user} onChange={setUser}>
             <Label>Username for HolyArrs</Label>
             <Input variant="secondary" autoComplete="off" />
@@ -446,6 +457,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             <Button variant="secondary" onPress={() => qkeyF.setValue('qbt_' + generateKey())}>
               Generate key
             </Button>
+            <InstallButton kind="qbit" label="qBittorrent downloader" front={view.front} />
           </div>
           {qkeyF.value && qkeyF.hint && (
             <p className="text-xs text-muted">Save, then copy it into HolyArrs.</p>
@@ -454,7 +466,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
 
         <div className="flex flex-col gap-3 border-t border-separator pt-5">
           <Heading>SABnzbd downloader</Heading>
-          <Addresses paths={['/sab', '/sabnzbd']} port={view.front.sabPort} hostName={view.front.host} />
+          <Address front={view.front} />
           <TextField value={keyF.value} onChange={keyF.setValue}>
             <Label>API key for HolyArrs {view.emulatedSab.hasKey && keyF.hint && <span className="text-muted">(saved; blank keeps it)</span>}</Label>
             <Input variant="secondary" autoComplete="off" />
@@ -476,6 +488,7 @@ function HolyArrsCard({ view, onView }: { view: ClientsView; onView: (v: Clients
             <Button variant="secondary" onPress={() => keyF.setValue(generateKey())}>
               Generate
             </Button>
+            <InstallButton kind="sab" label="SABnzbd downloader" front={view.front} />
           </div>
           {keyF.value && keyF.hint && (
             <p className="text-xs text-muted">Save, then copy it into HolyArrs.</p>
@@ -493,7 +506,7 @@ function HolyArrsApiCard() {
     <Card>
       <Card.Header>
         <Card.Title>HolyArrs API</Card.Title>
-        <Card.Description>Optional, read-only. Make a key with the read scope.</Card.Description>
+        <Card.Description>Optional. Read scope to look; write scope too to install downloaders.</Card.Description>
       </Card.Header>
       <Card.Content>
         <HolyArrsApiSection />

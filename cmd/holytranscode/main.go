@@ -32,8 +32,7 @@ func env(key, def string) string {
 func main() {
 	dataDir := env("DATA_DIR", "./data")
 	webAddr := env("WEB_LISTEN", ":8080")
-	qbitAddr := env("QBIT_LISTEN", ":8081")
-	sabAddr := env("SAB_LISTEN", ":8082")
+	backendAddr := env("BACKEND_LISTEN", ":8081")
 
 	if err := applyUmask(); err != nil {
 		log.Fatalf("%v", err)
@@ -71,7 +70,7 @@ func main() {
 	prov := backend.NewProvider(cfg)
 	sabProv := sabbackend.NewProvider(cfg)
 
-	gui, err := web.New(cfg, st, prov, sabProv, qbitAddr, sabAddr)
+	gui, err := web.New(cfg, st, prov, sabProv, backendAddr)
 	if err != nil {
 		log.Fatalf("gui: %v", err)
 	}
@@ -85,16 +84,11 @@ func main() {
 
 	qbitDoor := front.New(cfg, prov, st)
 	sabDoor := sabfront.New(cfg, sabProv, st)
-	// The GUI's port also serves both emulated clients under /qbit and /sab (see web.Combined);
-	// the dedicated ports are optional: set QBIT_LISTEN or SAB_LISTEN to "off" to skip one.
+	// Two ports: the GUI, and the backend port where both emulated clients answer (qBittorrent
+	// under /api/v2, SABnzbd at /api), so HolyArrs is given http://host:8081 for either.
 	servers := []*http.Server{
-		{Addr: webAddr, Handler: web.Combined(gui.Handler(), qbitDoor, sabDoor), ReadHeaderTimeout: 10 * time.Second},
-	}
-	if qbitAddr != "off" {
-		servers = append(servers, &http.Server{Addr: qbitAddr, Handler: qbitDoor, ReadHeaderTimeout: 10 * time.Second})
-	}
-	if sabAddr != "off" {
-		servers = append(servers, &http.Server{Addr: sabAddr, Handler: sabDoor, ReadHeaderTimeout: 10 * time.Second})
+		{Addr: webAddr, Handler: gui.Handler(), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: backendAddr, Handler: web.Backend(qbitDoor, sabDoor), ReadHeaderTimeout: 10 * time.Second},
 	}
 	errc := make(chan error, len(servers))
 	for _, s := range servers {

@@ -49,7 +49,7 @@ func setupBoth(t *testing.T) (*httptest.Server, *config.Service, *testutil.FakeQ
 		t.Fatal(err)
 	}
 	cfg, _ := config.LoadWithSecrets(st, box)
-	gui, err := web.New(cfg, st, backend.NewProvider(cfg), sabbackend.NewProvider(cfg), ":8081", ":8082")
+	gui, err := web.New(cfg, st, backend.NewProvider(cfg), sabbackend.NewProvider(cfg), ":8081")
 	if err != nil {
 		t.Fatal(err)
 	}

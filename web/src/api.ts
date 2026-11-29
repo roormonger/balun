@@ -47,7 +47,7 @@ export interface ClientsView {
     pathMap: PathRule[]
   }
   emulatedSab: { hasKey: boolean }
-  front: { host: string; port: string; sabPort: string }
+  front: { host: string; port: string }
   setupDone: boolean
 }
 
@@ -303,6 +303,17 @@ export interface HolyArrsView {
   connected: boolean
   version: string
   error: string
+}
+
+// What adding (or updating) this app's downloader in HolyArrs would send, or did.
+export interface InstallResult {
+  action: 'create' | 'update'
+  existing: { id: number; url: string; category: string; health: string } | null
+  sent: { name: string; kind: string; url: string; category: string; signIn: string; priority: number; writable: boolean; allowLocal: boolean; extra: string }
+  applied: boolean
+  tested: boolean
+  testOk: boolean
+  testMsg: string
 }
 
 export interface HolyArrsReport {

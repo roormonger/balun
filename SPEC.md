@@ -592,3 +592,5 @@ HolyArrs setup (once): add a qBittorrent downloader pointing at `http://holytran
 - Decided: full-decode verify stays on by default using NVDEC; measure the time and fall back to `sample` if needed.
 - Language rule edge cases and the GPU model are still to be confirmed with the user.
 - Media server and client apps used (to check the stereo default-track behaviour).
+
+> **Update (two ports).** The emulated qBittorrent and SABnzbd now share one backend port (default 8081, `BACKEND_LISTEN`), next to the GUI port. qBittorrent answers under `/api/v2/`, SABnzbd at `/api`, so HolyArrs gets `http://host:8081` for both. The earlier dedicated SAB port (8082) and the `/qbit` and `/sab` prefixes on the GUI port were removed.

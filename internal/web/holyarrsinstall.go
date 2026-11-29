@@ -1,0 +1,148 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"holytranscode/internal/config"
+	"holytranscode/internal/holyarrs"
+)
+
+// installForm asks to add (or update) this app's downloader in HolyArrs.
+type installForm struct {
+	Kind     string `json:"kind"`     // qbit | sab
+	URL      string `json:"url"`      // the address HolyArrs uses to reach this app
+	Category string `json:"category"` // the category HolyArrs sends downloads with
+	Apply    bool   `json:"apply"`    // false only shows what would be sent
+}
+
+// installSent is what would be (or was) sent, without the secret.
+type installSent struct {
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	URL        string `json:"url"`
+	Category   string `json:"category"`
+	SignIn     string `json:"signIn"` // plain words: which credentials go along
+	Priority   int    `json:"priority"`
+	Writable   bool   `json:"writable"`
+	Extra      string `json:"extra"`
+	AllowLocal bool   `json:"allowLocal"`
+}
+
+type installExisting struct {
+	ID       int64  `json:"id"`
+	URL      string `json:"url"`
+	Category string `json:"category"`
+	Health   string `json:"health"`
+}
+
+type installResult struct {
+	Action   string           `json:"action"` // create | update
+	Existing *installExisting `json:"existing"`
+	Sent     installSent      `json:"sent"`
+	Applied  bool             `json:"applied"`
+	Tested   bool             `json:"tested"`
+	TestOK   bool             `json:"testOk"`
+	TestMsg  string           `json:"testMsg"`
+}
+
+// buildInstall decides what to send for a form, from the saved settings.
+func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput, installSent, error) {
+	var in holyarrs.DownloaderInput
+	var sent installSent
+	f.URL = strings.TrimRight(strings.TrimSpace(f.URL), "/")
+	f.Category = strings.TrimSpace(f.Category)
+	if u, err := url.Parse(f.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return in, sent, errors.New("enter the address HolyArrs uses to reach this app, such as http://holy-transcode:8080/qbit (no name or password in it)")
+	}
+	if f.Category == "" || strings.ContainsAny(f.Category, "/\\") {
+		return in, sent, errors.New("choose a category (1 to 64 characters, no slashes)")
+	}
+	in = holyarrs.DownloaderInput{
+		URL: f.URL, Category: f.Category, Priority: 1,
+		// This app sits on the local network, and HolyArrs may only write to what it may change.
+		AllowLocal: true, Writable: true, OwnOnly: true,
+	}
+	switch f.Kind {
+	case "qbit":
+		in.Name, in.Kind = "Holy Transcode (qBittorrent)", "qbittorrent"
+		e := cfg.Emulated
+		switch {
+		case e.APIKey != "":
+			in.Secret, sent.SignIn = e.APIKey, "the API key"
+		case e.Password != "":
+			in.Username, in.Secret, sent.SignIn = e.Username, e.Password, "the user name and password"
+		default:
+			return in, sent, errors.New("set an API key or a password for HolyArrs (in the HolyArrs card above) and save it first")
+		}
+		in.AfterSeeding = &holyarrs.SeedingChoice{Remove: true}
+		sent.Extra = "Remove after seeding: on"
+	case "sab":
+		in.Name, in.Kind = "Holy Transcode (SABnzbd)", "sabnzbd"
+		if cfg.EmulatedSab.APIKey == "" {
+			return in, sent, errors.New("set an API key for HolyArrs (in the HolyArrs card above) and save it first")
+		}
+		in.Secret, sent.SignIn = cfg.EmulatedSab.APIKey, "the API key"
+		in.ClearFinished = true
+		sent.Extra = "Clear finished jobs: on"
+	default:
+		return in, sent, errors.New("kind must be qbit or sab")
+	}
+	sent.Name, sent.Kind, sent.URL, sent.Category = in.Name, in.Kind, in.URL, in.Category
+	sent.Priority, sent.Writable, sent.AllowLocal = in.Priority, in.Writable, in.AllowLocal
+	return in, sent, nil
+}
+
+// installDownloader previews or applies "add this app to HolyArrs as a downloader". It finds an
+// existing one (by name, or the same kind at the same address) and updates it, otherwise creates it.
+func (s *Server) installDownloader(w http.ResponseWriter, r *http.Request) {
+	var f installForm
+	if !readJSON(w, r, &f) {
+		return
+	}
+	cfg := s.cfg.Get()
+	if cfg.HolyArrs.URL == "" || cfg.HolyArrs.APIKey == "" {
+		writeErr(w, http.StatusBadRequest, "connect to the HolyArrs API first (address and key, in the HolyArrs API card)")
+		return
+	}
+	in, sent, err := buildInstall(f, cfg)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	c, err := holyarrs.New(cfg.HolyArrs.URL, cfg.HolyArrs.APIKey)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cx, cancel := ctx(r)
+	defer cancel()
+	list, err := c.Downloaders(cx)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	res := installResult{Action: "create", Sent: sent}
+	var id int64
+	if ex := holyarrs.FindDownloader(list, in.Name, in.Kind, in.URL); ex != nil {
+		id, res.Action = ex.ID, "update"
+		res.Existing = &installExisting{ID: ex.ID, URL: ex.URL, Category: ex.Category, Health: ex.Health.State}
+	}
+	if !f.Apply {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	d, err := c.SaveDownloader(cx, id, in)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	res.Applied = true
+	if d.ID != 0 {
+		res.Tested = true
+		res.TestOK, res.TestMsg = c.TestDownloader(cx, d.ID)
+	}
+	writeJSON(w, http.StatusOK, res)
+}

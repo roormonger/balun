@@ -35,21 +35,20 @@ var distFS embed.FS
 
 // Server serves the GUI and its API.
 type Server struct {
-	cfg       *config.Service
-	st        *store.Store
-	prov      *backend.Provider
-	sabProv   *sabbackend.Provider
-	frontPort string
-	sabPort   string
-	static    fs.FS
-	tools     *ffmpeg.Tools
-	manual    *manual.Manager
-	auth      *auth.Service
+	cfg      *config.Service
+	st       *store.Store
+	prov     *backend.Provider
+	sabProv  *sabbackend.Provider
+	backPort string
+	static   fs.FS
+	tools    *ffmpeg.Tools
+	manual   *manual.Manager
+	auth     *auth.Service
 }
 
-// New builds the GUI server. frontAddr and sabAddr are the listen addresses of the
-// emulated qBittorrent and SABnzbd (used only to tell the user which port to give HolyArrs).
-func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *sabbackend.Provider, frontAddr, sabAddr string) (*Server, error) {
+// New builds the GUI server. backendAddr is the listen address of the emulated qBittorrent and
+// SABnzbd (used only to tell the user which port to give HolyArrs).
+func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *sabbackend.Provider, backendAddr string) (*Server, error) {
 	sub, err := fs.Sub(distFS, "dist")
 	if err != nil {
 		return nil, err
@@ -59,11 +58,8 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 	if s.auth, err = auth.New(st, os.Getenv("GUI_PASSWORD")); err != nil {
 		return nil, err
 	}
-	if _, port, err := net.SplitHostPort(frontAddr); err == nil {
-		s.frontPort = port
-	}
-	if _, port, err := net.SplitHostPort(sabAddr); err == nil {
-		s.sabPort = port
+	if _, port, err := net.SplitHostPort(backendAddr); err == nil {
+		s.backPort = port
 	}
 	return s, nil
 }
@@ -89,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/holyarrs", s.getHolyArrs)
 	mux.HandleFunc("PUT /api/holyarrs", s.saveHolyArrs)
 	mux.HandleFunc("POST /api/holyarrs/test", s.testHolyArrs)
+	mux.HandleFunc("POST /api/holyarrs/downloader", s.installDownloader)
 	mux.HandleFunc("PUT /api/clients/pathmap", s.savePathMap)
 	mux.HandleFunc("POST /api/paths/check", s.checkPaths)
 	mux.HandleFunc("PUT /api/clients/emulated", s.saveEmulated)
@@ -292,9 +289,8 @@ type clientsView struct {
 		HasKey bool `json:"hasKey"`
 	} `json:"emulatedSab"`
 	Front struct {
-		Host    string `json:"host"`
-		Port    string `json:"port"`
-		SabPort string `json:"sabPort"`
+		Host string `json:"host"`
+		Port string `json:"port"`
 	} `json:"front"`
 	SetupDone bool `json:"setupDone"`
 }
@@ -315,7 +311,7 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 	v.Sab.URL, v.Sab.HasKey = cfg.Sab.URL, cfg.Sab.APIKey != ""
 	v.Sab.PathMap = append([]pathmap.Rule{}, cfg.Sab.PathMap...)
 	v.EmulatedSab.HasKey = cfg.EmulatedSab.APIKey != ""
-	v.Front.Port, v.Front.SabPort = s.frontPort, s.sabPort
+	v.Front.Port = s.backPort
 	v.Front.Host = r.Host
 	if h, _, err := net.SplitHostPort(r.Host); err == nil {
 		v.Front.Host = h
@@ -621,12 +617,12 @@ func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"endpoints": eps, "requests": reqs})
 }
 
-// portNote adds ", and on its own port N" when a dedicated port is in use.
+// portNote adds " (port N)" when the port is known.
 func portNote(port string) string {
 	if port == "" {
 		return ""
 	}
-	return ", and on its own port " + port
+	return " (port " + port + ")"
 }
 
 // ---- health ------------------------------------------------------------
@@ -667,7 +663,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		if cfg.EmulatedSab.APIKey == "" {
 			add(false, "Emulated SABnzbd", "the API key for HolyArrs is not set; requests will be refused")
 		} else {
-			add(true, "Emulated SABnzbd", "API key set; reachable on the GUI port under /sab"+portNote(s.sabPort))
+			add(true, "Emulated SABnzbd", "API key set; reachable on the backend port"+portNote(s.backPort))
 		}
 	}
 	if h := cfg.HolyArrs; h.URL != "" {
@@ -687,7 +683,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if !emulatedQbitSet(cfg.Emulated) {
 		add(false, "Emulated qBittorrent", "credentials for HolyArrs are not set; logins will be refused")
 	} else {
-		add(true, "Emulated qBittorrent", "credentials set; reachable on the GUI port (also under /qbit)"+portNote(s.frontPort))
+		add(true, "Emulated qBittorrent", "credentials set; reachable on the backend port"+portNote(s.backPort))
 	}
 	if u := os.Geteuid(); u >= 0 { // Unix only
 		who := fmt.Sprintf("user %d:%d", u, os.Getegid())

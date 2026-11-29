@@ -12,9 +12,8 @@ go run ./cmd/holytranscode
 ```
 
 - GUI: http://localhost:8080 (set the real qBittorrent, pick the category, set the credentials HolyArrs will use)
-- Emulated qBittorrent for HolyArrs: port 8081
-- Emulated SABnzbd for HolyArrs: port 8082
-- Data (SQLite): `./data` (override with `DATA_DIR`; ports with `WEB_LISTEN`, `QBIT_LISTEN`)
+- Emulated qBittorrent and SABnzbd for HolyArrs: port 8081 (both, same address)
+- Data (SQLite): `./data` (override with `DATA_DIR`; ports with `WEB_LISTEN`, `BACKEND_LISTEN`)
 
 The Go binary embeds whatever is in `internal/web/dist`, so rebuild the frontend (`npm run build`) before `go build` / `go run` to pick up UI changes.
 
@@ -74,7 +73,7 @@ Mounts (all folders are set in the GUI; see `holy-transcode-idea.md` section 15)
 | `/work` | read-write, optional | scratch space, e.g. on a separate fast drive |
 
 ```powershell
-docker run -p 8080:8080 -p 8081:8081 -p 8082:8082 `
+docker run -p 8080:8080 -p 8081:8081 `
   -v holytranscode-data:/data `
   -v /path/to/downloads:/downloads:ro `
   -v /path/to/transcoded:/transcoded `
@@ -116,16 +115,16 @@ The Settings page holds the qBittorrent and SABnzbd connections (each with its o
 
 In Settings, under HolyArrs, you can give this app the address of HolyArrs and an API key (make one in HolyArrs under Settings > API with the **read** scope). The app only reads. It is not needed to transcode; it will be used to check your HolyArrs setup and to explain import results. "Test connection" shows which parts of the API the key may use.
 
-### One address for everything
+### Two ports
 
-The GUI's own port also serves both emulated clients, so HolyArrs can be pointed at one address:
+The app listens on two ports: the GUI (8080) and the backend (8081). Both emulated clients answer on the backend port with no path added, so HolyArrs gets the same address for its torrent and its usenet downloader:
 
 | For | Address |
 |---|---|
-| qBittorrent downloader | `http://host:8080` or `http://host:8080/qbit` |
-| SABnzbd downloader | `http://host:8080/sab` or `http://host:8080/sabnzbd` |
+| qBittorrent downloader | `http://host:8081` |
+| SABnzbd downloader | `http://host:8081` |
 
-The dedicated ports (8081 for qBittorrent, 8082 for SABnzbd) keep working too, and are the fallback if HolyArrs turns out not to accept an address with a path. Set `QBIT_LISTEN=off` or `SAB_LISTEN=off` to stop listening on one of them (then you can also drop it from the compose file). The Settings page shows the exact addresses.
+They do not collide: qBittorrent's API lives under `/api/v2/`, SABnzbd's at `/api` (and `/sabnzbd/api`). Change the port with `BACKEND_LISTEN`. The Settings page shows the address, and the Install in HolyArrs button fills it in. The GUI port no longer serves the emulated clients (the old `/qbit` and `/sab` paths and the `QBIT_LISTEN` and `SAB_LISTEN` ports are gone).
 
 ## Security
 
@@ -153,3 +152,5 @@ At start the app hands its data folder (`/data`) to that user, then runs as that
 **Rootless Docker (or rootless Podman):** leave `PUID` and `PGID` unset. In a rootless setup the container's root is already your own user on the host, so files created by the app belong to you, and your existing media folders appear to the container as owned by root, which it can use. Setting `PUID=1000` there would run the app as a *different*, mapped user (a sub-id on the host), and files it creates would no longer belong to you.
 
 **Reveal keys.** Saved passwords and keys are never sent to the browser, so those fields show "saved; leave blank to keep it". The Reveal keys button at the top of Settings asks for the GUI password again and then fills in every stored password and API key (and shows the encryption key, when it lives in the key file) until you leave the page. It needs a GUI password to be set, wrong tries count toward the sign-in lockout, and each reveal is noted in the container log (never the values).
+
+**Install in HolyArrs.** Each HolyArrs downloader section in Settings has an Install in HolyArrs button. It needs the HolyArrs API connection saved with a key that has the **write** scope (made by an owner or admin account). Pick the address HolyArrs uses to reach this app (from HolyArrs's side, so the container name in Docker, port 8081) and a category from your profiles, press Review to see what will be sent (never the key), then Add. If a downloader named "Holy Transcode (qBittorrent)" or "(SABnzbd)", or one of that kind at the same address, already exists, it is updated instead of duplicated. It sets the credentials you made for HolyArrs, priority 1, "HolyArrs can change this downloader", "show only this app's items", and Remove after seeding (qBittorrent) or clearing finished jobs (SABnzbd), then asks HolyArrs to test the connection. HolyArrs refuses changes to the address or category while that downloader has active downloads.

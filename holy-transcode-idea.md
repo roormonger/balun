@@ -312,3 +312,11 @@ Decisions (from the user's request, with the choices made):
 ## 27. Reveal keys
 
 Requested: a Reveal keys button above the settings containers that asks for the GUI password and then shows every normally hidden field until the page is left. Built as a server call (`/api/secrets/reveal-all`) that confirms the GUI password again (even though the browser is signed in), shares the sign-in lockout, refuses when no GUI password is set (an open GUI never shows secrets), returns every stored credential plus the encryption key when it lives in the key file, is never cached, and logs only that it happened. In the GUI the values live in the Settings page's own state, so leaving the page (or pressing Hide keys) forgets them. While writing the tests an old leak turned up and was fixed: SABnzbd takes its key in the address, so a network error could carry it into the GUI, the request log and the response to HolyArrs; errors now have the key taken out.
+
+## 28. Install in HolyArrs
+
+Requested: create or update the downloaders in HolyArrs from our UI. Read from HolyArrs's source: `POST /api/v1/downloaders` and `PUT /api/v1/downloaders/{id}` take name, kind, url, username, secret, category, priority, allow_local_network, writable, clear_finished, own_only and after_seeding; `POST .../{id}/test` checks the connection. `POST /api/holyarrs/downloader` previews (apply false) or applies: it lists HolyArrs's downloaders, matches by name or by kind plus address, and PUTs or POSTs. The secret only goes to HolyArrs, never back to the browser. The test-connection answer's shape is undocumented, so the code trusts a 200 when it finds no ok field. Tested against a fake HolyArrs only.
+
+## 29. Two ports
+
+Requested: drop the third port and the path prefixes. Built: `web.Backend` routes `/api/v2/` to the emulated qBittorrent and everything else to the SABnzbd door (which refuses non-API paths), served on `BACKEND_LISTEN` (default :8081). The GUI port serves only the GUI. A caution: this works because the two APIs never use the same path; and a browser pointed at the backend port gets a 404, not the GUI.
