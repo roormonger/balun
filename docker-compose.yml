@@ -18,7 +18,7 @@ services:
     runtime: nvidia
     ports:
       - "8080:8080"   # web GUI
-      # The backend port: the emulated qBittorrent and SABnzbd both answer here, so HolyArrs is
+      # The backend port: the emulated qBittorrent and SABnzbd both answer here, so the connected apps are
       # given http://balun:8081 for its torrent and its usenet downloader alike.
       - "8081:8081"
     volumes:

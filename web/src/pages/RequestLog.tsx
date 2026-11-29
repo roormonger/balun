@@ -63,7 +63,7 @@ function Logs({ data, label }: { data: RequestsResponse; label: string }) {
                   <Table.Column>Status</Table.Column>
                   <Table.Column>Last seen</Table.Column>
                 </Table.Header>
-                <Table.Body renderEmptyState={() => <span className="text-muted">Nothing yet. Point HolyArrs at the emulated client.</span>}>
+                <Table.Body renderEmptyState={() => <span className="text-muted">Nothing yet. Point Sonarr or Radarr at the emulated client.</span>}>
                   {data.endpoints.map((e) => (
                     <Table.Row key={e.method + e.path} id={e.method + e.path}>
                       <Table.Cell>{e.method}</Table.Cell>

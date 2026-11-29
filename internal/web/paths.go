@@ -71,7 +71,7 @@ type profileCheck struct {
 	Output      fsutil.DirInfo `json:"output"`
 	PublishMode string         `json:"publishMode"` // rename | copy | unknown
 	PublishNote string         `json:"publishNote"`
-	// ReportedOutput is the folder HolyArrs will be told this profile's finished files are in.
+	// ReportedOutput is the folder the connected app will be told this profile's finished files are in.
 	ReportedOutput string `json:"reportedOutput"`
 }
 

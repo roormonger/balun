@@ -75,14 +75,14 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 		case e.Password != "":
 			in.Username, in.Secret, sent.SignIn = e.Username, e.Password, "the user name and password"
 		default:
-			return in, sent, errors.New("set an API key or a password for HolyArrs (in the HolyArrs card above) and save it first")
+			return in, sent, errors.New("set an API key or a password for the connected apps (under Connection) and save it first")
 		}
 		in.AfterSeeding = &holyarrs.SeedingChoice{Remove: true}
 		sent.Extra = "Remove after seeding: on"
 	case "sab":
 		in.Name, in.Kind = "Balun (SABnzbd)", "sabnzbd"
 		if cfg.EmulatedSab.APIKey == "" {
-			return in, sent, errors.New("set an API key for HolyArrs (in the HolyArrs card above) and save it first")
+			return in, sent, errors.New("set an API key for the connected apps (under Connection) and save it first")
 		}
 		in.Secret, sent.SignIn = cfg.EmulatedSab.APIKey, "the API key"
 		in.ClearFinished = true
@@ -104,7 +104,7 @@ func (s *Server) installDownloader(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.cfg.Get()
 	if cfg.HolyArrs.URL == "" || cfg.HolyArrs.APIKey == "" {
-		writeErr(w, http.StatusBadRequest, "connect to the HolyArrs API first (address and key, in the HolyArrs API card)")
+		writeErr(w, http.StatusBadRequest, "connect to HolyArrs first (address and API key, under Connected apps)")
 		return
 	}
 	in, sent, err := buildInstall(f, cfg)

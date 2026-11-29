@@ -93,6 +93,8 @@ type revealedSecrets struct {
 	SabAPIKey         string `json:"sabApiKey"`
 	EmulatedSabAPIKey string `json:"emulatedSabApiKey"`
 	HolyArrsAPIKey    string `json:"holyarrsApiKey"`
+	SonarrAPIKey      string `json:"sonarrApiKey"`
+	RadarrAPIKey      string `json:"radarrApiKey"`
 	// EncryptionKey is set only when the key lives in the key file (otherwise the user has it already).
 	EncryptionKey string `json:"encryptionKey,omitempty"`
 }
@@ -114,7 +116,7 @@ func (s *Server) revealAllSecrets(w http.ResponseWriter, r *http.Request) {
 		QbitPassword: c.Qbit.Password, QbitAPIKey: c.Qbit.APIKey,
 		EmulatedPassword: c.Emulated.Password, EmulatedAPIKey: c.Emulated.APIKey,
 		SabAPIKey: c.Sab.APIKey, EmulatedSabAPIKey: c.EmulatedSab.APIKey,
-		HolyArrsAPIKey: c.HolyArrs.APIKey,
+		HolyArrsAPIKey: c.HolyArrs.APIKey, SonarrAPIKey: c.Sonarr.APIKey, RadarrAPIKey: c.Radarr.APIKey,
 	}
 	if key, _, ok := s.cfg.SecretKey(); ok {
 		out.EncryptionKey = key

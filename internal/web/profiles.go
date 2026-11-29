@@ -187,7 +187,7 @@ func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
 
 // createCategory adds a category to the real qBittorrent. It is not assigned to anything:
 // the profile form picks it from the refreshed list. (SABnzbd categories are made in
-// SABnzbd itself, like HolyArrs requires.)
+// SABnzbd itself, like the connected apps require.)
 func (s *Server) createCategory(w http.ResponseWriter, r *http.Request) {
 	var f struct {
 		Name string `json:"name"`

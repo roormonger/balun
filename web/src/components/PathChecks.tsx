@@ -87,7 +87,7 @@ export function FoldersResult({ report }: { report: PathsReport }) {
             <p className="text-muted">{p.publishNote}</p>
           )}
           <p className="text-muted">
-            HolyArrs will be told finished files are in <span className={mono}>{p.reportedOutput}</span>.
+            Sonarr or Radarr will be told finished files are in <span className={mono}>{p.reportedOutput}</span>.
           </p>
         </div>
       ))}

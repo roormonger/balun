@@ -162,9 +162,9 @@ type Profile struct {
 	SabCategory string `json:"sabCategory"`
 
 	Paths struct {
-		// OutputDir holds this profile's finished transcodes (mounted into HolyArrs as well).
+		// OutputDir holds this profile's finished transcodes (mounted into Sonarr or Radarr as well).
 		OutputDir string `json:"outputDir"`
-		// ReportedOutputDir is the output folder as HolyArrs sees it. Empty means HolyArrs
+		// ReportedOutputDir is the output folder as the connected app sees it. Empty means the app
 		// mounts it at the same path as this app.
 		ReportedOutputDir string `json:"reportedOutputDir"`
 	} `json:"paths"`
@@ -295,7 +295,7 @@ func (p *Profile) Validate() error {
 	case !pathmap.IsAbs(p.Paths.OutputDir):
 		return errors.New("the output folder must be an absolute path (starting with /)")
 	case p.Paths.ReportedOutputDir != "" && !pathmap.IsAbs(p.Paths.ReportedOutputDir):
-		return errors.New("the output folder as HolyArrs sees it must be an absolute path, or left blank")
+		return errors.New("the output folder as Sonarr or Radarr sees it must be an absolute path, or left blank")
 	case len(p.Files.Extensions) == 0:
 		return errors.New("list at least one file extension to process")
 	case len(p.Languages.Keep) == 0:

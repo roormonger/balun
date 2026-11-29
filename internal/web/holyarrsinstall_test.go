@@ -16,14 +16,14 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 	form := map[string]any{"kind": "sab", "url": "http://balun:8080/sab", "category": "tv", "apply": true}
 
 	// no HolyArrs connection yet
-	if code, out := call(t, "POST", api+"/holyarrs/downloader", form); code != 400 || !strings.Contains(out["_raw"].(string), "connect to the HolyArrs API") {
+	if code, out := call(t, "POST", api+"/holyarrs/downloader", form); code != 400 || !strings.Contains(out["_raw"].(string), "connect to HolyArrs first") {
 		t.Fatalf("no connection: %d %v", code, out["_raw"])
 	}
 	if code, _ := call(t, "PUT", api+"/holyarrs", map[string]string{"url": f.URL, "apiKey": testutil.HolyArrsKey}); code != 200 {
 		t.Fatal("save the connection")
 	}
 	// no credentials for HolyArrs yet
-	if code, out := call(t, "POST", api+"/holyarrs/downloader", form); code != 400 || !strings.Contains(out["_raw"].(string), "API key for HolyArrs") {
+	if code, out := call(t, "POST", api+"/holyarrs/downloader", form); code != 400 || !strings.Contains(out["_raw"].(string), "API key for the connected apps") {
 		t.Fatalf("no emulated key: %d %v", code, out["_raw"])
 	}
 	call(t, "PUT", api+"/clients/emulated-sab", map[string]string{"apiKey": "sabkey123"})

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"balun/internal/arr"
 	"balun/internal/auth"
 	backend "balun/internal/backend/qbit"
 	sabbackend "balun/internal/backend/sab"
@@ -47,7 +48,7 @@ type Server struct {
 }
 
 // New builds the GUI server. backendAddr is the listen address of the emulated qBittorrent and
-// SABnzbd (used only to tell the user which port to give HolyArrs).
+// SABnzbd (used only to tell the user which port to give the connected apps).
 func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *sabbackend.Provider, backendAddr string) (*Server, error) {
 	sub, err := fs.Sub(distFS, "dist")
 	if err != nil {
@@ -86,6 +87,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/holyarrs", s.saveHolyArrs)
 	mux.HandleFunc("POST /api/holyarrs/test", s.testHolyArrs)
 	mux.HandleFunc("POST /api/holyarrs/downloader", s.installDownloader)
+	mux.HandleFunc("GET /api/apps", s.listApps)
+	mux.HandleFunc("GET /api/apps/{kind}", s.getApp)
+	mux.HandleFunc("PUT /api/apps/{kind}", s.saveApp)
+	mux.HandleFunc("DELETE /api/apps/{kind}", s.deleteApp)
+	mux.HandleFunc("POST /api/apps/{kind}/test", s.testApp)
+	mux.HandleFunc("POST /api/apps/{kind}/downloader", s.installApp)
+	mux.HandleFunc("PUT /api/clients/{kind}/enabled", s.setClientEnabled)
+	mux.HandleFunc("DELETE /api/clients/{kind}", s.deleteClient)
 	mux.HandleFunc("PUT /api/clients/pathmap", s.savePathMap)
 	mux.HandleFunc("POST /api/paths/check", s.checkPaths)
 	mux.HandleFunc("PUT /api/clients/emulated", s.saveEmulated)
@@ -263,6 +272,9 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 type clientsView struct {
 	Qbit struct {
 		URL         string         `json:"url"`
+		Enabled     bool           `json:"enabled"`
+		MinVersion  string         `json:"minVersion"`
+		VersionNote string         `json:"versionNote"`
 		Method      string         `json:"method"` // password | key
 		Username    string         `json:"username"`
 		HasPassword bool           `json:"hasPassword"`
@@ -278,7 +290,10 @@ type clientsView struct {
 		HasAPIKey   bool   `json:"hasApiKey"`
 	} `json:"emulated"`
 	Sab struct {
-		URL       string         `json:"url"`
+		URL         string         `json:"url"`
+		Enabled     bool           `json:"enabled"`
+		MinVersion  string         `json:"minVersion"`
+		VersionNote string         `json:"versionNote"`
 		HasKey    bool           `json:"hasKey"`
 		Connected bool           `json:"connected"`
 		Version   string         `json:"version"`
@@ -300,6 +315,8 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 	cfg := s.cfg.Get()
 	var v clientsView
 	v.Qbit.URL, v.Qbit.Username = cfg.Qbit.URL, cfg.Qbit.Username
+	v.Qbit.Enabled, v.Qbit.MinVersion = !cfg.Qbit.Disabled, minQbit
+	v.Sab.Enabled, v.Sab.MinVersion = !cfg.Sab.Disabled, minSab
 	v.Qbit.HasPassword, v.Qbit.HasAPIKey = cfg.Qbit.Password != "", cfg.Qbit.APIKey != ""
 	v.Qbit.Method = "password"
 	if v.Qbit.HasAPIKey {
@@ -324,6 +341,7 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 			v.Qbit.ConnError = err.Error()
 		} else {
 			v.Qbit.Connected, v.Qbit.Version = true, ver
+			v.Qbit.VersionNote = versionNote("qBittorrent", ver, minQbit)
 		}
 	}
 	if cl, err := s.sabProv.Client(); err == nil {
@@ -333,6 +351,7 @@ func (s *Server) buildClients(r *http.Request) clientsView {
 			v.Sab.ConnError = err.Error()
 		} else {
 			v.Sab.Connected, v.Sab.Version = true, ver
+			v.Sab.VersionNote = versionNote("SABnzbd", ver, minSab)
 		}
 	}
 	qbitReady := v.Qbit.Connected && emulatedQbitSet(cfg.Emulated)
@@ -542,7 +561,7 @@ func (s *Server) saveEmulatedSab(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildClients(r))
 }
 
-// emulatedQbitSet says whether HolyArrs has some way to sign in to the emulated qBittorrent.
+// emulatedQbitSet says whether the connected apps have some way to sign in to the emulated qBittorrent.
 func emulatedQbitSet(e config.EmulatedQbit) bool {
 	return (e.Username != "" && e.Password != "") || e.APIKey != ""
 }
@@ -589,6 +608,104 @@ func (s *Server) saveEmulated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.buildClients(r))
+}
+
+// setClientEnabled turns a saved download client on or off without forgetting its settings.
+func (s *Server) setClientEnabled(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	kind := r.PathValue("kind")
+	if kind != "qbit" && kind != "sab" {
+		writeErr(w, http.StatusNotFound, "no such download client")
+		return
+	}
+	err := s.cfg.Update(func(c *config.Settings) {
+		if kind == "qbit" {
+			c.Qbit.Disabled = !f.Enabled
+		} else {
+			c.Sab.Disabled = !f.Enabled
+		}
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildClients(r))
+}
+
+// deleteClient forgets a download client: its address, credentials and folder mapping.
+func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	if kind != "qbit" && kind != "sab" {
+		writeErr(w, http.StatusNotFound, "no such download client")
+		return
+	}
+	err := s.cfg.Update(func(c *config.Settings) {
+		if kind == "qbit" {
+			c.Qbit = config.Qbit{}
+		} else {
+			c.Sab = config.Sab{}
+		}
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildClients(r))
+}
+
+// The oldest versions of the download clients this app is written for.
+const (
+	minQbit = "4.1"
+	minSab  = "3.0"
+)
+
+// versionNote warns when a download client reports a version older than the minimum.
+func versionNote(name, version, min string) string {
+	have, ok := versionParts(version)
+	if !ok {
+		return ""
+	}
+	want, _ := versionParts(min)
+	for i := range want {
+		if have[i] != want[i] {
+			if have[i] < want[i] {
+				return name + " " + version + " is older than the minimum, " + min + ". Update it, or some calls may fail."
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// versionParts reads the first two numbers of a version such as "v5.0.1" or "4.6.2".
+func versionParts(v string) ([2]int, bool) {
+	var out [2]int
+	v = strings.TrimLeft(strings.TrimSpace(v), "vV")
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return out, false
+	}
+	for i := 0; i < 2; i++ {
+		n := 0
+		digits := 0
+		for _, ch := range parts[i] {
+			if ch < '0' || ch > '9' {
+				break
+			}
+			n = n*10 + int(ch-'0')
+			digits++
+		}
+		if digits == 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 // ---- request log -------------------------------------------------------
@@ -639,7 +756,9 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	add := func(ok bool, name, detail string) { items = append(items, healthItem{ok, name, detail}) }
 
 	cl, err := s.prov.Client()
-	if err != nil {
+	if cfg.Qbit.Disabled && cfg.Qbit.URL != "" {
+		add(true, "Real qBittorrent", "disabled")
+	} else if err != nil {
 		add(false, "Real qBittorrent", err.Error())
 	} else {
 		c, cancel := ctx(r)
@@ -661,7 +780,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			s.sabProfileHealth(scl, c, add)
 		}
 		if cfg.EmulatedSab.APIKey == "" {
-			add(false, "Emulated SABnzbd", "the API key for HolyArrs is not set; requests will be refused")
+			add(false, "Emulated SABnzbd", "the API key for the connected apps is not set; requests will be refused")
 		} else {
 			add(true, "Emulated SABnzbd", "API key set; reachable on the backend port"+portNote(s.backPort))
 		}
@@ -677,11 +796,26 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			add(false, "HolyArrs API", rep.Error)
 		}
 	}
+	for _, k := range []string{"sonarr", "radarr"} {
+		u, key := appSaved(cfg, k)
+		if u == "" {
+			continue
+		}
+		c, cancel := ctx(r)
+		if ac, err := arr.New(arr.Kind(k), u, key); err != nil {
+			add(false, appLabel(k), err.Error())
+		} else if rep := ac.Check(c); rep.Connected {
+			add(true, appLabel(k), "connected"+map[bool]string{true: ", version " + rep.Version, false: ""}[rep.Version != ""])
+		} else {
+			add(false, appLabel(k), rep.Error)
+		}
+		cancel()
+	}
 	if len(s.cfg.Profiles()) == 0 {
 		add(false, "Profiles", "none yet: nothing will be processed. Add one under Profiles.")
 	}
 	if !emulatedQbitSet(cfg.Emulated) {
-		add(false, "Emulated qBittorrent", "credentials for HolyArrs are not set; logins will be refused")
+		add(false, "Emulated qBittorrent", "credentials for the connected apps are not set; logins will be refused")
 	} else {
 		add(true, "Emulated qBittorrent", "credentials set; reachable on the backend port"+portNote(s.backPort))
 	}

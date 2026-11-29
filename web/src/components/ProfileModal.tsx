@@ -197,7 +197,7 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
           <div className="flex flex-col gap-2">
             <CategoryPick
               label="Torrent category (qBittorrent)"
-              hint="Same category as on HolyArrs's downloader."
+              hint="Same category as on the app's download client."
               value={p.category}
               categories={view.categories}
               usedBy={usedBy}
@@ -502,10 +502,10 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
               <TextField value={p.paths.outputDir} onChange={(v) => edit((c) => (c.paths.outputDir = v))}>
                 <Label>Output folder</Label>
                 <Input variant="secondary" placeholder="/transcoded/movies" />
-                <Description>As this container sees it. Keep it on your library's drive so HolyArrs can hardlink.</Description>
+                <Description>As this container sees it. Keep it on your library's drive so Sonarr and Radarr can hardlink.</Description>
               </TextField>
               <TextField value={p.paths.reportedOutputDir} onChange={(v) => edit((c) => (c.paths.reportedOutputDir = v))}>
-                <Label>Output folder as HolyArrs sees it</Label>
+                <Label>Output folder as Sonarr or Radarr sees it</Label>
                 <Input variant="secondary" placeholder="same as the output folder" />
                 <Description>Blank when both mount it at the same path.</Description>
               </TextField>

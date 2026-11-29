@@ -205,7 +205,7 @@ function SharedSettings({ view, onView }: { view: ProfilesView; onView: (v: Prof
       />
       <Num
         label="Progress bar split (% for the real download)"
-        hint="HolyArrs sees the download fill this much, then the encode fills the rest."
+        hint="Sonarr or Radarr sees the download fill this much, then the encode fills the rest."
         min={50}
         max={98}
         value={Math.round(e.progress.downloadShare * 100)}

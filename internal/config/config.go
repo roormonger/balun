@@ -16,6 +16,8 @@ const section = "clients"
 // Qbit is the connection to the REAL qBittorrent.
 type Qbit struct {
 	URL string `json:"url"`
+	// Disabled keeps the saved connection but stops using it.
+	Disabled bool `json:"disabled"`
 	// Either a username and password, or (qBittorrent 5.2 and newer) an API key.
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -27,18 +29,19 @@ type Qbit struct {
 
 // Sab is the connection to the REAL SABnzbd.
 type Sab struct {
-	URL    string `json:"url"`
-	APIKey string `json:"apiKey"`
+	URL      string `json:"url"`
+	APIKey   string `json:"apiKey"`
+	Disabled bool   `json:"disabled"`
 	// PathMap translates folders as SABnzbd reports them into folders as this app sees them.
 	PathMap []pathmap.Rule `json:"pathMap"`
 }
 
-// EmulatedSab is the API key HolyArrs is given for the emulated SABnzbd.
+// EmulatedSab is the API key the connected apps are given for the emulated SABnzbd.
 type EmulatedSab struct {
 	APIKey string `json:"apiKey"`
 }
 
-// EmulatedQbit are the credentials HolyArrs is given for the emulated client.
+// EmulatedQbit are the credentials the connected apps are given for the emulated client.
 type EmulatedQbit struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -47,8 +50,14 @@ type EmulatedQbit struct {
 	APIKey string `json:"apiKey"`
 }
 
-// HolyArrs is this app's own (read-only) access to the HolyArrs API, optional.
+// HolyArrs is this app's own access to the HolyArrs API, optional.
 type HolyArrs struct {
+	URL    string `json:"url"`
+	APIKey string `json:"apiKey"`
+}
+
+// App is this app's access to a Sonarr or Radarr, optional.
+type App struct {
 	URL    string `json:"url"`
 	APIKey string `json:"apiKey"`
 }
@@ -60,12 +69,14 @@ type Settings struct {
 	Sab         Sab          `json:"sab"`
 	EmulatedSab EmulatedSab  `json:"emulated_sab"`
 	HolyArrs    HolyArrs     `json:"holyarrs"`
+	Sonarr      App          `json:"sonarr"`
+	Radarr      App          `json:"radarr"`
 }
 
 // secretFields lists every stored credential: they are encrypted in the database.
 func (s *Settings) secretFields() []*string {
 	return []*string{&s.Qbit.Password, &s.Qbit.APIKey, &s.Emulated.Password, &s.Emulated.APIKey,
-		&s.Sab.APIKey, &s.EmulatedSab.APIKey, &s.HolyArrs.APIKey}
+		&s.Sab.APIKey, &s.EmulatedSab.APIKey, &s.HolyArrs.APIKey, &s.Sonarr.APIKey, &s.Radarr.APIKey}
 }
 
 // sealed returns a copy with every credential encrypted (a nil box stores them as they are).
@@ -253,6 +264,8 @@ func normalize(s *Settings) {
 	s.Sab.APIKey = strings.TrimSpace(s.Sab.APIKey)
 	s.EmulatedSab.APIKey = strings.TrimSpace(s.EmulatedSab.APIKey)
 	s.HolyArrs.APIKey = strings.TrimSpace(s.HolyArrs.APIKey)
+	s.Sonarr.APIKey = strings.TrimSpace(s.Sonarr.APIKey)
+	s.Radarr.APIKey = strings.TrimSpace(s.Radarr.APIKey)
 	s.Qbit.APIKey = strings.TrimSpace(s.Qbit.APIKey)
 	s.Emulated.APIKey = strings.TrimSpace(s.Emulated.APIKey)
 }

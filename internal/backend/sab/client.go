@@ -338,7 +338,7 @@ func NewProvider(cfg *config.Service) *Provider { return &Provider{cfg: cfg} }
 // Client returns the client for the saved settings, or ErrNotConfigured.
 func (p *Provider) Client() (*Client, error) {
 	s := p.cfg.Get().Sab
-	if strings.TrimSpace(s.URL) == "" {
+	if strings.TrimSpace(s.URL) == "" || s.Disabled {
 		return nil, ErrNotConfigured
 	}
 	key := s.URL + "\x00" + s.APIKey

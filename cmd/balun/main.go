@@ -85,7 +85,7 @@ func main() {
 	qbitDoor := front.New(cfg, prov, st)
 	sabDoor := sabfront.New(cfg, sabProv, st)
 	// Two ports: the GUI, and the backend port where both emulated clients answer (qBittorrent
-	// under /api/v2, SABnzbd at /api), so HolyArrs is given http://host:8081 for either.
+	// under /api/v2, SABnzbd at /api), so the connected apps are given http://host:8081 for either.
 	servers := []*http.Server{
 		{Addr: webAddr, Handler: gui.Handler(), ReadHeaderTimeout: 10 * time.Second},
 		{Addr: backendAddr, Handler: web.Backend(qbitDoor, sabDoor), ReadHeaderTimeout: 10 * time.Second},

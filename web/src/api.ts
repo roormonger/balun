@@ -29,6 +29,9 @@ export interface PathRule {
 export interface ClientsView {
   qbit: {
     url: string
+    enabled: boolean
+    minVersion: string
+    versionNote: string
     username: string
     hasPassword: boolean
     connected: boolean
@@ -41,6 +44,9 @@ export interface ClientsView {
   emulated: { username: string; hasPassword: boolean; hasApiKey: boolean }
   sab: {
     url: string
+    enabled: boolean
+    minVersion: string
+    versionNote: string
     hasKey: boolean
     connected: boolean
     version: string
@@ -315,7 +321,11 @@ export interface LogSettingsView {
   purged: number
 }
 
+export type AppKind = 'sonarr' | 'radarr' | 'holyarrs'
+
+// A connected app (Sonarr, Radarr or HolyArrs): what is saved and whether it answers.
 export interface HolyArrsView {
+  kind: AppKind
   url: string
   hasKey: boolean
   configured: boolean
@@ -339,6 +349,7 @@ export interface HolyArrsReport {
   connected: boolean
   version?: string
   error?: string
+  // Only HolyArrs lists what a key may read; Sonarr and Radarr answer with an empty list.
   probes: { name: string; path: string; ok: boolean; status: number; detail?: string }[]
 }
 
@@ -357,5 +368,7 @@ export interface RevealedSecrets {
   sabApiKey: string
   emulatedSabApiKey: string
   holyarrsApiKey: string
+  sonarrApiKey: string
+  radarrApiKey: string
   encryptionKey?: string
 }

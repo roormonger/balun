@@ -300,7 +300,7 @@ func NewProvider(cfg *config.Service) *Provider { return &Provider{cfg: cfg} }
 // Client returns the client for the saved settings, or ErrNotConfigured.
 func (p *Provider) Client() (*Client, error) {
 	q := p.cfg.Get().Qbit
-	if strings.TrimSpace(q.URL) == "" {
+	if strings.TrimSpace(q.URL) == "" || q.Disabled {
 		return nil, ErrNotConfigured
 	}
 	key := q.URL + "\x00" + q.Username + "\x00" + q.Password + "\x00" + q.APIKey

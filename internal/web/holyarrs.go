@@ -10,6 +10,7 @@ import (
 
 // holyView is this app's connection to the HolyArrs API, without the key.
 type holyView struct {
+	Kind       string `json:"kind"`
 	URL        string `json:"url"`
 	HasKey     bool   `json:"hasKey"`
 	Configured bool   `json:"configured"`
@@ -20,7 +21,7 @@ type holyView struct {
 
 func (s *Server) buildHolyArrs(r *http.Request) holyView {
 	h := s.cfg.Get().HolyArrs
-	v := holyView{URL: h.URL, HasKey: h.APIKey != "", Configured: h.URL != ""}
+	v := holyView{Kind: "holyarrs", URL: h.URL, HasKey: h.APIKey != "", Configured: h.URL != ""}
 	if !v.Configured {
 		return v
 	}
