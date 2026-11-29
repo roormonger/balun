@@ -1,6 +1,6 @@
 import { Button, Input, Label, TextField } from '@heroui/react'
 import { useState } from 'react'
-import { api, type ClientsView, type PathRule, type PathsReport } from '../../api'
+import { api, type ClientsView, type ClientView, type PathRule, type PathsReport } from '../../api'
 import { MappingResult } from '../../components/PathChecks'
 import { cleaned, Heading, useRun } from './shared'
 
@@ -45,37 +45,27 @@ function MapRows({
 }
 
 // The folder-mapping part of a client's card: its rows, Save, and a check against real jobs.
-export function MappingSection({
-  clientKey,
-  clientLabel,
-  placeholder,
-  saved,
-  onView,
-}: {
-  clientKey: 'qbit' | 'sab'
-  clientLabel: string
-  placeholder: string
-  saved: PathRule[]
-  onView: (v: ClientsView) => void
-}) {
+export function MappingSection({ client, placeholder, onView }: { client: ClientView; placeholder: string; onView: (v: ClientsView) => void }) {
   const { busy, run } = useRun(onView)
+  const saved = client.pathMap
   const [rules, setRules] = useState<PathRule[]>(saved)
   const [report, setReport] = useState<PathsReport | null>(null)
   const dirty = JSON.stringify(cleaned(rules)) !== JSON.stringify(saved)
+  const label = client.name
 
   return (
     <div className="flex flex-col gap-3 border-t border-separator pt-5">
       <Heading>Folder mapping</Heading>
-      <p className="text-xs text-muted">If {clientLabel} sees a folder under another path than this app does, map it.</p>
-      <MapRows clientLabel={clientLabel} placeholder={placeholder} rules={rules} onChange={setRules} />
+      <p className="text-xs text-muted">If {label} sees a folder under another path than this app does, map it.</p>
+      <MapRows clientLabel={label} placeholder={placeholder} rules={rules} onChange={setRules} />
       <div className="flex flex-wrap gap-2">
         <Button
           isPending={busy === 'map'}
           isDisabled={!dirty}
           onPress={() =>
             run('map', 'Folder mapping saved.', () =>
-              api<ClientsView>('PUT', '/clients/pathmap', { client: clientKey, rules }).then((v) => {
-                setRules(clientKey === 'qbit' ? v.qbit.pathMap : v.sab.pathMap)
+              api<ClientsView>('PUT', `/clients/${client.kind}/${client.id}/pathmap`, { rules }).then((v) => {
+                setRules(v.clients.find((c) => c.kind === client.kind && c.id === client.id)?.pathMap ?? [])
                 setReport(null)
                 return v
               }),
@@ -98,7 +88,7 @@ export function MappingSection({
         </Button>
       </div>
       {dirty && <p className="text-sm text-muted">Save the mapping before checking it.</p>}
-      {report && <MappingResult report={report} source={clientLabel} />}
+      {report && <MappingResult report={report} source={label} />}
     </div>
   )
 }

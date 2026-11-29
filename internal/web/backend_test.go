@@ -32,9 +32,9 @@ func TestBothClientsOnTheBackendPort(t *testing.T) {
 	defer st.Close()
 	cfg, _ := config.Load(st)
 	cfg.Update(func(s *config.Settings) {
-		s.Qbit = config.Qbit{URL: fq.URL, Username: "admin", Password: "secret"}
+		s.Qbits = []config.Qbit{{ID: "qbittorrent", Name: "qBittorrent", URL: fq.URL, Username: "admin", Password: "secret"}}
 		s.Emulated = config.EmulatedQbit{Username: "holy", Password: "pw"}
-		s.Sab = config.Sab{URL: fs.URL, APIKey: testutil.SabKey}
+		s.Sabs = []config.Sab{{ID: "sab", Name: "SABnzbd", URL: fs.URL, APIKey: testutil.SabKey}}
 		s.EmulatedSab = config.EmulatedSab{APIKey: "holy-sab-key"}
 	})
 	qp, sp := backend.NewProvider(cfg), sabbackend.NewProvider(cfg)

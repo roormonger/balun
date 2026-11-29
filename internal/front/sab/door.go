@@ -45,6 +45,19 @@ func apiPath(p string) bool {
 	return p == "/api" || p == "/sabnzbd/api"
 }
 
+// route splits a leading download client id off the path ("/<id>/api", "/<id>/sabnzbd/api"): it
+// is the way to reach one particular SABnzbd when there are several. Without one, requests go
+// to the first enabled SABnzbd.
+func (d *Door) route(p string) (id, rest string) {
+	first, after, found := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+	if found && first != "api" && first != "sabnzbd" {
+		if _, ok := d.cfg.Get().SabByID(first); ok && apiPath("/"+after) {
+			return first, "/" + after
+		}
+	}
+	return "", p
+}
+
 // ServeHTTP implements http.Handler.
 func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -55,6 +68,15 @@ func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		http.Error(w, "request body too large or unreadable", http.StatusBadRequest)
 		d.log(r, "", w.Status, start, "bad body", "")
 		return
+	}
+
+	id, rest := d.route(r.URL.Path)
+	if id != "" {
+		r2 := *r
+		u := *r.URL
+		u.Path, u.RawPath = rest, ""
+		r2.URL = &u
+		r = &r2
 	}
 
 	// SABnzbd reads its parameters from the query and from the body's form fields.
@@ -84,9 +106,12 @@ func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		note = "passthrough"
 		detail = describe(r, body)
-		if msg := d.forward(w, r, body); msg != "" {
+		if msg := d.forward(w, r, body, id); msg != "" {
 			note = msg
 		}
+	}
+	if id != "" {
+		note += " (" + id + ")"
 	}
 	d.log(r, mode, w.Status, start, note, detail)
 }
@@ -104,8 +129,14 @@ func (d *Door) keyOK(given string) bool {
 
 // forward relays the request to the real SABnzbd. It returns a non-empty note only
 // when something went wrong.
-func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte) string {
-	cl, err := d.prov.Client()
+func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id string) string {
+	var cl *backend.Client
+	var err error
+	if id == "" {
+		cl, err = d.prov.Client()
+	} else {
+		cl, err = d.prov.ByID(id)
+	}
 	if err != nil {
 		http.Error(w, "backend not configured: "+err.Error(), http.StatusServiceUnavailable)
 		return "backend: " + err.Error()

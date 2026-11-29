@@ -1,6 +1,6 @@
 import { Button, Input, Label, Modal, TextField } from '@heroui/react'
 import { useState } from 'react'
-import { api, errMsg, type AppKind, type InstallResult, type ProfilesView } from '../api'
+import { api, errMsg, type AppKind, type ClientsView, type InstallResult, type ProfilesView } from '../api'
 import { usePoll } from '../usePoll'
 import { Pick } from './Form'
 
@@ -10,10 +10,24 @@ type Kind = 'qbit' | 'sab'
 
 // Adds this app to Sonarr, Radarr or HolyArrs as a download client, or updates it if it is already
 // there. First shows what would be sent (never a secret), and sends it only after a second press.
-export function InstallDialog({ app, defaultUrl, onClose }: { app: AppKind; defaultUrl: string; onClose: () => void }) {
-  const label = APP_LABEL[app]
+export function InstallDialog({
+  app,
+  clients,
+  defaultUrl,
+  onClose,
+}: {
+  app: { kind: AppKind; id: string; name: string }
+  clients: ClientsView
+  defaultUrl: string
+  onClose: () => void
+}) {
+  const label = app.name
   const profiles = usePoll<ProfilesView>('/profiles')
   const [kind, setKind] = useState<Kind>('qbit')
+  // Which of Balun's download clients of this type the app should use.
+  const mine = clients.clients.filter((c) => c.kind === kind && c.enabled)
+  const [clientId, setClientId] = useState('')
+  const chosenClient = mine.some((c) => c.id === clientId) ? clientId : (mine[0]?.id ?? '')
   const cats = Array.from(
     new Set((profiles.data?.profiles ?? []).map((p) => (kind === 'qbit' ? p.category : p.sabCategory)).filter((c) => c !== '')),
   )
@@ -29,7 +43,7 @@ export function InstallDialog({ app, defaultUrl, onClose }: { app: AppKind; defa
     setBusy(true)
     setError('')
     try {
-      const r = await api<InstallResult>('POST', `/apps/${app}/downloader`, { kind, url, category: chosen, apply })
+      const r = await api<InstallResult>('POST', `/apps/${app.kind}/${app.id}/downloader`, { kind, clientId: chosenClient, url, category: chosen, apply })
       if (apply) setDone(r)
       else setPlan(r)
     } catch (e) {
@@ -65,6 +79,17 @@ export function InstallDialog({ app, defaultUrl, onClose }: { app: AppKind; defa
               ]}
               onChange={(v) => edit(() => setKind(v as Kind))}
             />
+            {mine.length > 1 && (
+              <Pick
+                label={`${kind === 'qbit' ? 'qBittorrent' : 'SABnzbd'} to send downloads to`}
+                value={chosenClient}
+                options={mine.map((c) => ({ id: c.id, label: c.name }))}
+                onChange={(v) => edit(() => setClientId(v))}
+              />
+            )}
+            {mine.length === 0 && (
+              <p className="text-xs text-warning">No {kind === 'qbit' ? 'qBittorrent' : 'SABnzbd'} is set up under Download clients yet. {label} can still be pointed at Balun, but nothing will answer until you add one.</p>
+            )}
             <TextField value={url} onChange={(v) => edit(() => setUrl(v))}>
               <Label>Address {label} uses to reach Balun</Label>
               <Input variant="secondary" />

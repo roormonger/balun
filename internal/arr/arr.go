@@ -205,6 +205,13 @@ func (d DownloadClient) Address() string {
 	return fmt.Sprintf("%v:%d", h, int(pn))
 }
 
+// URLBase is the path after the address ("" when there is none), without slashes at the ends.
+func (d DownloadClient) URLBase() string {
+	v, _ := d.field("urlBase")
+	s, _ := v.(string)
+	return strings.Trim(s, "/")
+}
+
 // Category is the category this download client uses in the given app.
 func (d DownloadClient) Category(k Kind) string {
 	v, _ := d.field(k.categoryField())
@@ -327,6 +334,15 @@ type Spec struct {
 	APIKey         string // the SABnzbd key
 }
 
+// URLBasePath returns the path of an address without slashes at the ends: the URL base.
+func URLBasePath(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.Trim(u.Path, "/")
+}
+
 // HostPort returns host:port of an address, the way Address reports a client's.
 func HostPort(raw string) string {
 	u, err := url.Parse(raw)
@@ -377,15 +393,16 @@ func (c *Client) Build(base DownloadClient, sp Spec) (DownloadClient, error) {
 }
 
 // Find picks the download client this app manages: the one with this name, or else one of the
-// same implementation that already points at this address.
-func Find(list []DownloadClient, name, implementation, hostPort string) DownloadClient {
+// same implementation that already points at this address (and URL base: one app can have
+// several clients on the same host, told apart by the base).
+func Find(list []DownloadClient, name, implementation, hostPort, urlBase string) DownloadClient {
 	for _, d := range list {
 		if d.Name() == name {
 			return d
 		}
 	}
 	for _, d := range list {
-		if d.Implementation() == implementation && strings.EqualFold(d.Address(), hostPort) {
+		if d.Implementation() == implementation && strings.EqualFold(d.Address(), hostPort) && d.URLBase() == strings.Trim(urlBase, "/") {
 			return d
 		}
 	}

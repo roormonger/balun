@@ -1,13 +1,11 @@
 package web
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
 
 	backend "balun/internal/backend/qbit"
-	sabbackend "balun/internal/backend/sab"
 	"balun/internal/config"
 )
 
@@ -43,20 +41,13 @@ func (s *Server) buildProfiles(r *http.Request) profilesView {
 	c, cancel := ctx(r)
 	defer cancel()
 
-	if cl, err := s.prov.Client(); err != nil {
-		v.CategoriesError = "Connect qBittorrent in Settings to pick torrent categories."
-	} else if cats, err := cl.Categories(c); err != nil {
-		v.CategoriesError = "Could not read the categories from qBittorrent: " + err.Error()
-	} else {
-		v.Connected, v.Categories = true, cats
+	q := s.qbitCategories(c)
+	if v.CategoriesError = q.problem("Connect qBittorrent in Settings to pick torrent categories."); v.CategoriesError == "" {
+		v.Connected, v.Categories = true, q.Names
 	}
-
-	if cl, err := s.sabProv.Client(); err != nil {
-		v.SabCategoriesError = "Connect SABnzbd in Settings to pick usenet categories."
-	} else if cats, err := cl.Categories(c); err != nil {
-		v.SabCategoriesError = "Could not read the categories from SABnzbd: " + err.Error()
-	} else {
-		v.SabConnected, v.SabCategories = true, cats
+	sb := s.sabCategories(c)
+	if v.SabCategoriesError = sb.problem("Connect SABnzbd in Settings to pick usenet categories."); v.SabCategoriesError == "" {
+		v.SabConnected, v.SabCategories = true, sb.Names
 	}
 	return v
 }
@@ -65,44 +56,32 @@ func (s *Server) getProfiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildProfiles(r))
 }
 
-// categoryExists checks a category against the real qBittorrent's list.
+// categoryExists checks a category against the real qBittorrents' lists (one client having it is enough).
 func (s *Server) categoryExists(r *http.Request, name string) error {
-	cl, err := s.prov.Client()
-	if err != nil {
-		return errors.New("connect qBittorrent first (in Settings) so the category can be chosen from its list")
-	}
 	c, cancel := ctx(r)
 	defer cancel()
-	cats, err := cl.Categories(c)
-	if err != nil {
-		return errors.New("could not read the categories from qBittorrent: " + err.Error())
+	l := s.qbitCategories(c)
+	if msg := l.problem("connect qBittorrent first (in Settings) so the category can be chosen from its list"); msg != "" {
+		return errors.New(strings.ToLower(msg[:1]) + msg[1:])
 	}
-	for _, n := range cats {
-		if n == name {
-			return nil
-		}
+	if !l.has(name) {
+		return errors.New("the category “" + name + "” does not exist in qBittorrent")
 	}
-	return errors.New("the category “" + name + "” does not exist in qBittorrent")
+	return nil
 }
 
-// sabCategoryExists checks a category against the real SABnzbd's list.
+// sabCategoryExists checks a category against the real SABnzbds' lists (one client having it is enough).
 func (s *Server) sabCategoryExists(r *http.Request, name string) error {
-	cl, err := s.sabProv.Client()
-	if err != nil {
-		return errors.New("connect SABnzbd first (in Settings) so the usenet category can be chosen from its list")
-	}
 	c, cancel := ctx(r)
 	defer cancel()
-	cats, err := cl.Categories(c)
-	if err != nil {
-		return errors.New("could not read the categories from SABnzbd: " + err.Error())
+	l := s.sabCategories(c)
+	if msg := l.problem("connect SABnzbd first (in Settings) so the usenet category can be chosen from its list"); msg != "" {
+		return errors.New(strings.ToLower(msg[:1]) + msg[1:])
 	}
-	for _, n := range cats {
-		if n == name {
-			return nil
-		}
+	if !l.has(name) {
+		return errors.New("the usenet category “" + name + "” does not exist in SABnzbd (create it there first, under Config > Categories)")
 	}
-	return errors.New("the usenet category “" + name + "” does not exist in SABnzbd (create it there first, under Config > Categories)")
+	return nil
 }
 
 func (s *Server) addProfile(w http.ResponseWriter, r *http.Request) {
@@ -185,9 +164,10 @@ func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildProfiles(r))
 }
 
-// createCategory adds a category to the real qBittorrent. It is not assigned to anything:
-// the profile form picks it from the refreshed list. (SABnzbd categories are made in
-// SABnzbd itself, like the connected apps require.)
+// createCategory adds a category to every enabled qBittorrent (the connected apps may reach any
+// of them, and a category is matched by name). It is not assigned to anything: the profile form
+// picks it from the refreshed list. (SABnzbd categories are made in SABnzbd itself, like the
+// connected apps require.)
 func (s *Server) createCategory(w http.ResponseWriter, r *http.Request) {
 	var f struct {
 		Name string `json:"name"`
@@ -200,37 +180,30 @@ func (s *Server) createCategory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "enter a category name")
 		return
 	}
-	cl, err := s.prov.Client()
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	all := s.prov.All()
+	if len(all) == 0 {
+		writeErr(w, http.StatusBadRequest, backend.ErrNotConfigured.Error())
 		return
 	}
 	c, cancel := ctx(r)
 	defer cancel()
-	if err := cl.CreateCategory(c, f.Name, ""); err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
+	for _, nc := range all {
+		if err := nc.Client.CreateCategory(c, f.Name, ""); err != nil {
+			writeErr(w, http.StatusBadGateway, nc.Name+": "+err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, s.buildProfiles(r))
 }
 
-// profileHealth adds one health row per profile with a torrent category, checking the
-// category still exists in qBittorrent.
-func (s *Server) profileHealth(cl *backend.Client, c context.Context, add func(ok bool, name, detail string)) {
-	cats, err := cl.Categories(c)
-	if err != nil {
-		add(false, "qBittorrent categories", err.Error())
-		return
-	}
-	have := map[string]bool{}
-	for _, n := range cats {
-		have[n] = true
-	}
+// profileHealth adds one health row per profile with a torrent category, checking the category
+// still exists in at least one of the qBittorrents.
+func (s *Server) profileHealth(l categoryList, add func(ok bool, name, detail string)) {
 	for _, p := range s.cfg.Profiles() {
 		if p.Category == "" {
 			continue
 		}
-		if have[p.Category] {
+		if l.has(p.Category) {
 			add(true, "Profile “"+p.Name+"”", "category “"+p.Category+"” exists in qBittorrent")
 		} else {
 			add(false, "Profile “"+p.Name+"”", "category “"+p.Category+"” no longer exists in qBittorrent; edit the profile and pick another")
@@ -239,21 +212,12 @@ func (s *Server) profileHealth(cl *backend.Client, c context.Context, add func(o
 }
 
 // sabProfileHealth is profileHealth for the usenet category of each profile.
-func (s *Server) sabProfileHealth(cl *sabbackend.Client, c context.Context, add func(ok bool, name, detail string)) {
-	cats, err := cl.Categories(c)
-	if err != nil {
-		add(false, "SABnzbd categories", err.Error())
-		return
-	}
-	have := map[string]bool{}
-	for _, n := range cats {
-		have[n] = true
-	}
+func (s *Server) sabProfileHealth(l categoryList, add func(ok bool, name, detail string)) {
 	for _, p := range s.cfg.Profiles() {
 		if p.SabCategory == "" {
 			continue
 		}
-		if have[p.SabCategory] {
+		if l.has(p.SabCategory) {
 			add(true, "Profile “"+p.Name+"” (usenet)", "category “"+p.SabCategory+"” exists in SABnzbd")
 		} else {
 			add(false, "Profile “"+p.Name+"” (usenet)", "category “"+p.SabCategory+"” no longer exists in SABnzbd; edit the profile and pick another")

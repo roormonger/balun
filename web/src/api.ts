@@ -3,6 +3,8 @@ import type { EncoderInfo } from './encoders'
 
 export interface Job {
   client: 'qbit' | 'sab'
+  clientId: string
+  clientName: string
   hash: string
   name: string
   category: string
@@ -26,36 +28,38 @@ export interface PathRule {
   app: string
 }
 
+// One saved download client (a real qBittorrent or SABnzbd) and whether it answers.
+export interface ClientView {
+  id: string
+  name: string
+  kind: 'qbit' | 'sab'
+  url: string
+  enabled: boolean
+  minVersion: string
+  versionNote: string
+  connected: boolean
+  version: string
+  connError: string
+  pathMap: PathRule[]
+  // What the connected apps add to this app's address to reach this client in particular.
+  base: string
+  // qBittorrent
+  method?: 'password' | 'key'
+  username?: string
+  hasPassword: boolean
+  hasApiKey: boolean
+  // SABnzbd
+  hasKey: boolean
+}
+
 export interface ClientsView {
-  qbit: {
-    url: string
-    enabled: boolean
-    minVersion: string
-    versionNote: string
-    username: string
-    hasPassword: boolean
-    connected: boolean
-    version: string
-    connError: string
-    pathMap: PathRule[]
-    method: 'password' | 'key'
-    hasApiKey: boolean
-  }
+  clients: ClientView[]
   emulated: { username: string; hasPassword: boolean; hasApiKey: boolean }
-  sab: {
-    url: string
-    enabled: boolean
-    minVersion: string
-    versionNote: string
-    hasKey: boolean
-    connected: boolean
-    version: string
-    connError: string
-    pathMap: PathRule[]
-  }
   emulatedSab: { hasKey: boolean }
   front: { host: string; port: string }
   setupDone: boolean
+  // The id of the client the request just saved.
+  savedId?: string
 }
 
 export interface EndpointSummary {
@@ -325,6 +329,8 @@ export type AppKind = 'sonarr' | 'radarr' | 'holyarrs'
 
 // A connected app (Sonarr, Radarr or HolyArrs): what is saved and whether it answers.
 export interface HolyArrsView {
+  id: string
+  name: string
   kind: AppKind
   url: string
   hasKey: boolean
@@ -361,14 +367,14 @@ export interface SecretKeyStatus {
 
 // Every stored password and key in plain text, after the GUI password was confirmed.
 export interface RevealedSecrets {
-  qbitPassword: string
-  qbitApiKey: string
+  // By the id of each saved entry.
+  qbit: Record<string, { password: string; apiKey: string }>
+  sab: Record<string, string>
+  sonarr: Record<string, string>
+  radarr: Record<string, string>
   emulatedPassword: string
   emulatedApiKey: string
-  sabApiKey: string
   emulatedSabApiKey: string
   holyarrsApiKey: string
-  sonarrApiKey: string
-  radarrApiKey: string
   encryptionKey?: string
 }

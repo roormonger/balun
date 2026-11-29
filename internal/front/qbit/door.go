@@ -59,6 +59,16 @@ func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// "/<id>/api/v2/..." is the way to reach one particular qBittorrent when there are several.
+	id, rest := d.route(r.URL.Path)
+	if id != "" {
+		r2 := *r
+		u := *r.URL
+		u.Path, u.RawPath = rest, ""
+		r2.URL = &u
+		r = &r2
+	}
+
 	note, detail := "", ""
 	switch {
 	case !strings.HasPrefix(r.URL.Path, "/api/v2/"):
@@ -76,11 +86,26 @@ func (d *Door) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		note = "passthrough"
 		detail = frontutil.Summarize(r, body)
-		if msg := d.forward(w, r, body); msg != "" {
+		if msg := d.forward(w, r, body, id); msg != "" {
 			note = msg
 		}
 	}
+	if id != "" {
+		note += " (" + id + ")"
+	}
 	d.log(r, w.Status, start, note, detail)
+}
+
+// route splits a leading download client id off the path. Without one, requests go to the first
+// enabled qBittorrent.
+func (d *Door) route(p string) (id, rest string) {
+	first, after, found := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+	if found && first != "api" {
+		if _, ok := d.cfg.Get().QbitByID(first); ok {
+			return first, "/" + after
+		}
+	}
+	return "", p
 }
 
 func (d *Door) log(r *http.Request, status int, start time.Time, note, detail string) {
@@ -173,8 +198,14 @@ func (d *Door) dropSession(r *http.Request) {
 
 // forward relays the request to the real qBittorrent. It returns a non-empty
 // note only when something went wrong.
-func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte) string {
-	cl, err := d.prov.Client()
+func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id string) string {
+	var cl *backend.Client
+	var err error
+	if id == "" {
+		cl, err = d.prov.Client()
+	} else {
+		cl, err = d.prov.ByID(id)
+	}
 	if err != nil {
 		http.Error(w, "backend not configured: "+err.Error(), http.StatusServiceUnavailable)
 		return "backend: " + err.Error()

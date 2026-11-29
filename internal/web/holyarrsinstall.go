@@ -15,6 +15,7 @@ type installForm struct {
 	Kind     string `json:"kind"`     // qbit | sab
 	URL      string `json:"url"`      // the address HolyArrs uses to reach this app
 	Category string `json:"category"` // the category HolyArrs sends downloads with
+	ClientID string `json:"clientId"` // the download client of this app to send to ("" is the first enabled one)
 	Apply    bool   `json:"apply"`    // false only shows what would be sent
 }
 
@@ -65,9 +66,14 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 		// This app sits on the local network, and HolyArrs may only write to what it may change.
 		AllowLocal: true, Writable: true, OwnOnly: true,
 	}
+	label, base, err := clientTarget(cfg, f.Kind, f.ClientID)
+	if err != nil {
+		return in, sent, err
+	}
+	in.URL += base
 	switch f.Kind {
 	case "qbit":
-		in.Name, in.Kind = "Balun (qBittorrent)", "qbittorrent"
+		in.Name, in.Kind = "Balun ("+label+")", "qbittorrent"
 		e := cfg.Emulated
 		switch {
 		case e.APIKey != "":
@@ -80,7 +86,7 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 		in.AfterSeeding = &holyarrs.SeedingChoice{Remove: true}
 		sent.Extra = "Remove after seeding: on"
 	case "sab":
-		in.Name, in.Kind = "Balun (SABnzbd)", "sabnzbd"
+		in.Name, in.Kind = "Balun ("+label+")", "sabnzbd"
 		if cfg.EmulatedSab.APIKey == "" {
 			return in, sent, errors.New("set an API key for the connected apps (under Connection) and save it first")
 		}

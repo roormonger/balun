@@ -6,7 +6,6 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -27,7 +26,6 @@ import (
 	sabfront "balun/internal/front/sab"
 	"balun/internal/holyarrs"
 	"balun/internal/manual"
-	"balun/internal/pathmap"
 	"balun/internal/store"
 )
 
@@ -78,24 +76,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/secrets/reveal-all", s.revealAllSecrets)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/clients", s.clients)
-	mux.HandleFunc("PUT /api/clients/qbit", s.saveQbit)
-	mux.HandleFunc("POST /api/clients/qbit/test", s.testQbit)
-	mux.HandleFunc("PUT /api/clients/sab", s.saveSab)
-	mux.HandleFunc("POST /api/clients/sab/test", s.testSab)
+	mux.HandleFunc("POST /api/clients/{kind}/test", s.testClient)
+	mux.HandleFunc("PUT /api/clients/{kind}/{id}", s.saveClient)
+	mux.HandleFunc("PUT /api/clients/{kind}/{id}/enabled", s.setClientEnabled)
+	mux.HandleFunc("PUT /api/clients/{kind}/{id}/pathmap", s.savePathMap)
+	mux.HandleFunc("DELETE /api/clients/{kind}/{id}", s.deleteClient)
 	mux.HandleFunc("PUT /api/clients/emulated-sab", s.saveEmulatedSab)
 	mux.HandleFunc("GET /api/holyarrs", s.getHolyArrs)
 	mux.HandleFunc("PUT /api/holyarrs", s.saveHolyArrs)
 	mux.HandleFunc("POST /api/holyarrs/test", s.testHolyArrs)
 	mux.HandleFunc("POST /api/holyarrs/downloader", s.installDownloader)
 	mux.HandleFunc("GET /api/apps", s.listApps)
-	mux.HandleFunc("GET /api/apps/{kind}", s.getApp)
-	mux.HandleFunc("PUT /api/apps/{kind}", s.saveApp)
-	mux.HandleFunc("DELETE /api/apps/{kind}", s.deleteApp)
 	mux.HandleFunc("POST /api/apps/{kind}/test", s.testApp)
-	mux.HandleFunc("POST /api/apps/{kind}/downloader", s.installApp)
-	mux.HandleFunc("PUT /api/clients/{kind}/enabled", s.setClientEnabled)
-	mux.HandleFunc("DELETE /api/clients/{kind}", s.deleteClient)
-	mux.HandleFunc("PUT /api/clients/pathmap", s.savePathMap)
+	mux.HandleFunc("PUT /api/apps/{kind}/{id}", s.saveApp)
+	mux.HandleFunc("DELETE /api/apps/{kind}/{id}", s.deleteApp)
+	mux.HandleFunc("POST /api/apps/{kind}/{id}/downloader", s.installApp)
 	mux.HandleFunc("POST /api/paths/check", s.checkPaths)
 	mux.HandleFunc("PUT /api/clients/emulated", s.saveEmulated)
 	mux.HandleFunc("GET /api/profiles", s.getProfiles)
@@ -208,16 +203,18 @@ func ctx(r *http.Request) (context.Context, context.CancelFunc) {
 
 // job is a download being tracked, with the profile it belongs to.
 type job struct {
-	Client    string  `json:"client"` // qbit | sab
-	ID        string  `json:"hash"`
-	Name      string  `json:"name"`
-	Category  string  `json:"category"`
-	State     string  `json:"state"`
-	Progress  float64 `json:"progress"`
-	Size      int64   `json:"size"`
-	DLSpeed   int64   `json:"dlspeed"`
-	Profile   string  `json:"profile"`
-	ProfileID string  `json:"profileId"`
+	Client     string  `json:"client"` // qbit | sab
+	ClientID   string  `json:"clientId"`
+	ClientName string  `json:"clientName"`
+	ID         string  `json:"hash"`
+	Name       string  `json:"name"`
+	Category   string  `json:"category"`
+	State      string  `json:"state"`
+	Progress   float64 `json:"progress"`
+	Size       int64   `json:"size"`
+	DLSpeed    int64   `json:"dlspeed"`
+	Profile    string  `json:"profile"`
+	ProfileID  string  `json:"profileId"`
 }
 
 // jobs lists only the downloads in a category that has a profile: those are the ones
@@ -235,477 +232,39 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 	c, cancel := ctx(r)
 	defer cancel()
 
-	qcl, qerr := s.prov.Client()
-	scl, serr := s.sabProv.Client()
-	out.Configured = qerr == nil || serr == nil
+	qcls, scls := s.prov.All(), s.sabProv.All()
+	out.Configured = len(qcls) > 0 || len(scls) > 0
 	if !out.Configured {
-		errs = append(errs, qerr.Error())
+		errs = append(errs, backend.ErrNotConfigured.Error())
 	}
 	for _, p := range profiles {
-		if qerr == nil && p.Category != "" {
-			ts, err := qcl.TorrentsInCategory(c, p.Category)
-			if err != nil {
-				errs = append(errs, err.Error())
-			}
-			for _, t := range ts {
-				out.Jobs = append(out.Jobs, job{Client: "qbit", ID: t.Hash, Name: t.Name, Category: t.Category, State: t.State,
-					Progress: t.Progress, Size: t.Size, DLSpeed: t.DLSpeed, Profile: p.Name, ProfileID: p.ID})
+		if p.Category != "" {
+			for _, nc := range qcls {
+				ts, err := nc.Client.TorrentsInCategory(c, p.Category)
+				if err != nil {
+					errs = append(errs, nc.Name+": "+err.Error())
+				}
+				for _, t := range ts {
+					out.Jobs = append(out.Jobs, job{Client: "qbit", ClientID: nc.ID, ClientName: nc.Name, ID: t.Hash, Name: t.Name, Category: t.Category, State: t.State,
+						Progress: t.Progress, Size: t.Size, DLSpeed: t.DLSpeed, Profile: p.Name, ProfileID: p.ID})
+				}
 			}
 		}
-		if serr == nil && p.SabCategory != "" {
-			js, err := scl.JobsInCategory(c, p.SabCategory)
-			if err != nil {
-				errs = append(errs, err.Error())
-			}
-			for _, j := range js {
-				out.Jobs = append(out.Jobs, job{Client: "sab", ID: j.ID, Name: j.Name, Category: j.Category, State: j.State,
-					Progress: j.Progress, Size: j.Size, Profile: p.Name, ProfileID: p.ID})
+		if p.SabCategory != "" {
+			for _, nc := range scls {
+				js, err := nc.Client.JobsInCategory(c, p.SabCategory)
+				if err != nil {
+					errs = append(errs, nc.Name+": "+err.Error())
+				}
+				for _, j := range js {
+					out.Jobs = append(out.Jobs, job{Client: "sab", ClientID: nc.ID, ClientName: nc.Name, ID: j.ID, Name: j.Name, Category: j.Category, State: j.State,
+						Progress: j.Progress, Size: j.Size, Profile: p.Name, ProfileID: p.ID})
+				}
 			}
 		}
 	}
 	out.Error = strings.Join(errs, "; ")
 	writeJSON(w, http.StatusOK, out)
-}
-
-// ---- client setup ------------------------------------------------------
-
-type clientsView struct {
-	Qbit struct {
-		URL         string         `json:"url"`
-		Enabled     bool           `json:"enabled"`
-		MinVersion  string         `json:"minVersion"`
-		VersionNote string         `json:"versionNote"`
-		Method      string         `json:"method"` // password | key
-		Username    string         `json:"username"`
-		HasPassword bool           `json:"hasPassword"`
-		HasAPIKey   bool           `json:"hasApiKey"`
-		Connected   bool           `json:"connected"`
-		Version     string         `json:"version"`
-		ConnError   string         `json:"connError"`
-		PathMap     []pathmap.Rule `json:"pathMap"`
-	} `json:"qbit"`
-	Emulated struct {
-		Username    string `json:"username"`
-		HasPassword bool   `json:"hasPassword"`
-		HasAPIKey   bool   `json:"hasApiKey"`
-	} `json:"emulated"`
-	Sab struct {
-		URL         string         `json:"url"`
-		Enabled     bool           `json:"enabled"`
-		MinVersion  string         `json:"minVersion"`
-		VersionNote string         `json:"versionNote"`
-		HasKey    bool           `json:"hasKey"`
-		Connected bool           `json:"connected"`
-		Version   string         `json:"version"`
-		ConnError string         `json:"connError"`
-		PathMap   []pathmap.Rule `json:"pathMap"`
-	} `json:"sab"`
-	EmulatedSab struct {
-		HasKey bool `json:"hasKey"`
-	} `json:"emulatedSab"`
-	Front struct {
-		Host string `json:"host"`
-		Port string `json:"port"`
-	} `json:"front"`
-	SetupDone bool `json:"setupDone"`
-}
-
-// buildClients assembles the setup view. Secrets are never included, only whether they are set.
-func (s *Server) buildClients(r *http.Request) clientsView {
-	cfg := s.cfg.Get()
-	var v clientsView
-	v.Qbit.URL, v.Qbit.Username = cfg.Qbit.URL, cfg.Qbit.Username
-	v.Qbit.Enabled, v.Qbit.MinVersion = !cfg.Qbit.Disabled, minQbit
-	v.Sab.Enabled, v.Sab.MinVersion = !cfg.Sab.Disabled, minSab
-	v.Qbit.HasPassword, v.Qbit.HasAPIKey = cfg.Qbit.Password != "", cfg.Qbit.APIKey != ""
-	v.Qbit.Method = "password"
-	if v.Qbit.HasAPIKey {
-		v.Qbit.Method = "key"
-	}
-	v.Qbit.PathMap = append([]pathmap.Rule{}, cfg.Qbit.PathMap...)
-	v.Emulated.Username = cfg.Emulated.Username
-	v.Emulated.HasPassword, v.Emulated.HasAPIKey = cfg.Emulated.Password != "", cfg.Emulated.APIKey != ""
-	v.Sab.URL, v.Sab.HasKey = cfg.Sab.URL, cfg.Sab.APIKey != ""
-	v.Sab.PathMap = append([]pathmap.Rule{}, cfg.Sab.PathMap...)
-	v.EmulatedSab.HasKey = cfg.EmulatedSab.APIKey != ""
-	v.Front.Port = s.backPort
-	v.Front.Host = r.Host
-	if h, _, err := net.SplitHostPort(r.Host); err == nil {
-		v.Front.Host = h
-	}
-
-	if cl, err := s.prov.Client(); err == nil {
-		c, cancel := ctx(r)
-		defer cancel()
-		if ver, err := cl.Version(c); err != nil {
-			v.Qbit.ConnError = err.Error()
-		} else {
-			v.Qbit.Connected, v.Qbit.Version = true, ver
-			v.Qbit.VersionNote = versionNote("qBittorrent", ver, minQbit)
-		}
-	}
-	if cl, err := s.sabProv.Client(); err == nil {
-		c, cancel := ctx(r)
-		defer cancel()
-		if ver, err := cl.Version(c); err != nil {
-			v.Sab.ConnError = err.Error()
-		} else {
-			v.Sab.Connected, v.Sab.Version = true, ver
-			v.Sab.VersionNote = versionNote("SABnzbd", ver, minSab)
-		}
-	}
-	qbitReady := v.Qbit.Connected && emulatedQbitSet(cfg.Emulated)
-	sabReady := v.Sab.Connected && cfg.EmulatedSab.APIKey != ""
-	v.SetupDone = (qbitReady || sabReady) && len(s.cfg.Profiles()) > 0
-	return v
-}
-
-func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-type qbitForm struct {
-	URL      string `json:"url"`
-	Method   string `json:"method"` // password (default) | key
-	Username string `json:"username"`
-	Password string `json:"password"`
-	APIKey   string `json:"apiKey"`
-}
-
-// hostOf returns the lower-case host:port of an address, to tell when it changed.
-func hostOf(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(u.Host)
-}
-
-// resolve fills a blank credential from the saved settings ("keep the saved one"), but only
-// for the same host: a saved credential is never sent to a new address.
-func (f *qbitForm) resolve(saved config.Qbit) error {
-	f.URL = strings.TrimSpace(f.URL)
-	f.Username = strings.TrimSpace(f.Username)
-	f.APIKey = strings.TrimSpace(f.APIKey)
-	if f.Method == "key" {
-		f.Username, f.Password = "", ""
-		if f.APIKey == "" {
-			switch {
-			case saved.APIKey == "":
-				return errors.New("enter qBittorrent's API key (Options > Web UI in qBittorrent 5.2 or newer)")
-			case hostOf(f.URL) != hostOf(saved.URL):
-				return errors.New("type the API key again when you change the address to another host")
-			}
-			f.APIKey = saved.APIKey
-		}
-		return nil
-	}
-	f.Method, f.APIKey = "password", ""
-	if f.Password == "" && saved.Password != "" {
-		if hostOf(f.URL) != hostOf(saved.URL) {
-			return errors.New("type the password again when you change the address to another host")
-		}
-		f.Password = saved.Password
-	}
-	return nil
-}
-
-// client builds the real-client adapter for the form's credentials.
-func (f *qbitForm) client() (*backend.Client, error) {
-	if f.Method == "key" {
-		return backend.NewWithKey(f.URL, f.APIKey)
-	}
-	return backend.New(f.URL, f.Username, f.Password)
-}
-
-func (s *Server) testQbit(w http.ResponseWriter, r *http.Request) {
-	var f qbitForm
-	if !readJSON(w, r, &f) {
-		return
-	}
-	if err := f.resolve(s.cfg.Get().Qbit); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	cl, err := f.client()
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	c, cancel := ctx(r)
-	defer cancel()
-	v, err := cl.Version(c)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"version": v})
-}
-
-func (s *Server) saveQbit(w http.ResponseWriter, r *http.Request) {
-	var f qbitForm
-	if !readJSON(w, r, &f) {
-		return
-	}
-	if err := f.resolve(s.cfg.Get().Qbit); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if _, err := f.client(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	err := s.cfg.Update(func(c *config.Settings) {
-		c.Qbit.URL, c.Qbit.Username, c.Qbit.Password, c.Qbit.APIKey = f.URL, f.Username, f.Password, f.APIKey
-	})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-type sabForm struct {
-	URL    string `json:"url"`
-	APIKey string `json:"apiKey"`
-}
-
-// resolve fills a blank key from the saved settings ("keep the saved one"), but only for the
-// same host: a saved key is never sent to a new address.
-func (f *sabForm) resolve(saved config.Sab) error {
-	f.URL = strings.TrimSpace(f.URL)
-	f.APIKey = strings.TrimSpace(f.APIKey)
-	if f.APIKey == "" && saved.APIKey != "" {
-		if hostOf(f.URL) != hostOf(saved.URL) {
-			return errors.New("type the API key again when you change the address to another host")
-		}
-		f.APIKey = saved.APIKey
-	}
-	return nil
-}
-
-func (s *Server) testSab(w http.ResponseWriter, r *http.Request) {
-	var f sabForm
-	if !readJSON(w, r, &f) {
-		return
-	}
-	if err := f.resolve(s.cfg.Get().Sab); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	cl, err := sabbackend.New(f.URL, f.APIKey)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	c, cancel := ctx(r)
-	defer cancel()
-	v, err := cl.Version(c)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"version": v})
-}
-
-func (s *Server) saveSab(w http.ResponseWriter, r *http.Request) {
-	var f sabForm
-	if !readJSON(w, r, &f) {
-		return
-	}
-	if err := f.resolve(s.cfg.Get().Sab); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if _, err := sabbackend.New(f.URL, f.APIKey); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if f.APIKey == "" {
-		writeErr(w, http.StatusBadRequest, "SABnzbd's API key is required (Config > General in SABnzbd)")
-		return
-	}
-	if err := s.cfg.Update(func(c *config.Settings) { c.Sab.URL, c.Sab.APIKey = f.URL, f.APIKey }); err != nil {
-		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-func (s *Server) saveEmulatedSab(w http.ResponseWriter, r *http.Request) {
-	var f struct {
-		APIKey string `json:"apiKey"`
-	}
-	if !readJSON(w, r, &f) {
-		return
-	}
-	f.APIKey = strings.TrimSpace(f.APIKey)
-	if f.APIKey == "" {
-		f.APIKey = s.cfg.Get().EmulatedSab.APIKey
-	}
-	switch {
-	case f.APIKey == "":
-		writeErr(w, http.StatusBadRequest, "API key is required")
-		return
-	case len(f.APIKey) < 8:
-		writeErr(w, http.StatusBadRequest, "make the API key at least 8 characters (use Generate)")
-		return
-	case strings.ContainsAny(f.APIKey, " &=?#%+\r\n"):
-		writeErr(w, http.StatusBadRequest, "the API key may only use letters, digits and - _ . characters")
-		return
-	}
-	if err := s.cfg.Update(func(c *config.Settings) { c.EmulatedSab.APIKey = f.APIKey }); err != nil {
-		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-// emulatedQbitSet says whether the connected apps have some way to sign in to the emulated qBittorrent.
-func emulatedQbitSet(e config.EmulatedQbit) bool {
-	return (e.Username != "" && e.Password != "") || e.APIKey != ""
-}
-
-func (s *Server) saveEmulated(w http.ResponseWriter, r *http.Request) {
-	var f struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		APIKey   string `json:"apiKey"`
-	}
-	if !readJSON(w, r, &f) {
-		return
-	}
-	saved := s.cfg.Get().Emulated
-	f.Username = strings.TrimSpace(f.Username)
-	f.APIKey = strings.TrimSpace(f.APIKey)
-	if f.Password == "" {
-		f.Password = saved.Password
-	}
-	if f.APIKey == "" {
-		f.APIKey = saved.APIKey
-	}
-	switch {
-	case f.Username == "" && f.Password != "" && f.APIKey == "":
-		writeErr(w, http.StatusBadRequest, "username is required")
-		return
-	case f.Username != "" && f.Password == "":
-		writeErr(w, http.StatusBadRequest, "password is required")
-		return
-	case f.APIKey != "" && len(f.APIKey) < 8:
-		writeErr(w, http.StatusBadRequest, "make the API key at least 8 characters (use Generate)")
-		return
-	case strings.ContainsAny(f.APIKey, " \r\n"):
-		writeErr(w, http.StatusBadRequest, "the API key cannot contain spaces")
-		return
-	case !emulatedQbitSet(config.EmulatedQbit{Username: f.Username, Password: f.Password, APIKey: f.APIKey}):
-		writeErr(w, http.StatusBadRequest, "set a username and password, an API key, or both")
-		return
-	}
-	if err := s.cfg.Update(func(c *config.Settings) {
-		c.Emulated.Username, c.Emulated.Password, c.Emulated.APIKey = f.Username, f.Password, f.APIKey
-	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-// setClientEnabled turns a saved download client on or off without forgetting its settings.
-func (s *Server) setClientEnabled(w http.ResponseWriter, r *http.Request) {
-	var f struct {
-		Enabled bool `json:"enabled"`
-	}
-	if !readJSON(w, r, &f) {
-		return
-	}
-	kind := r.PathValue("kind")
-	if kind != "qbit" && kind != "sab" {
-		writeErr(w, http.StatusNotFound, "no such download client")
-		return
-	}
-	err := s.cfg.Update(func(c *config.Settings) {
-		if kind == "qbit" {
-			c.Qbit.Disabled = !f.Enabled
-		} else {
-			c.Sab.Disabled = !f.Enabled
-		}
-	})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-// deleteClient forgets a download client: its address, credentials and folder mapping.
-func (s *Server) deleteClient(w http.ResponseWriter, r *http.Request) {
-	kind := r.PathValue("kind")
-	if kind != "qbit" && kind != "sab" {
-		writeErr(w, http.StatusNotFound, "no such download client")
-		return
-	}
-	err := s.cfg.Update(func(c *config.Settings) {
-		if kind == "qbit" {
-			c.Qbit = config.Qbit{}
-		} else {
-			c.Sab = config.Sab{}
-		}
-	})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
-}
-
-// The oldest versions of the download clients this app is written for.
-const (
-	minQbit = "4.1"
-	minSab  = "3.0"
-)
-
-// versionNote warns when a download client reports a version older than the minimum.
-func versionNote(name, version, min string) string {
-	have, ok := versionParts(version)
-	if !ok {
-		return ""
-	}
-	want, _ := versionParts(min)
-	for i := range want {
-		if have[i] != want[i] {
-			if have[i] < want[i] {
-				return name + " " + version + " is older than the minimum, " + min + ". Update it, or some calls may fail."
-			}
-			return ""
-		}
-	}
-	return ""
-}
-
-// versionParts reads the first two numbers of a version such as "v5.0.1" or "4.6.2".
-func versionParts(v string) ([2]int, bool) {
-	var out [2]int
-	v = strings.TrimLeft(strings.TrimSpace(v), "vV")
-	parts := strings.SplitN(v, ".", 3)
-	if len(parts) < 2 {
-		return out, false
-	}
-	for i := 0; i < 2; i++ {
-		n := 0
-		digits := 0
-		for _, ch := range parts[i] {
-			if ch < '0' || ch > '9' {
-				break
-			}
-			n = n*10 + int(ch-'0')
-			digits++
-		}
-		if digits == 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
 }
 
 // ---- request log -------------------------------------------------------
@@ -755,30 +314,64 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	items := []healthItem{}
 	add := func(ok bool, name, detail string) { items = append(items, healthItem{ok, name, detail}) }
 
-	cl, err := s.prov.Client()
-	if cfg.Qbit.Disabled && cfg.Qbit.URL != "" {
-		add(true, "Real qBittorrent", "disabled")
-	} else if err != nil {
-		add(false, "Real qBittorrent", err.Error())
-	} else {
+	// Every saved download client, each asked once; the profiles' categories are checked against
+	// what all the clients of a kind have together.
+	qcats, scats := categoryList{Names: []string{}}, categoryList{Names: []string{}}
+	for _, q := range cfg.Qbits {
+		name := "Real " + q.Name
+		if !q.Active() {
+			add(true, name, "disabled")
+			continue
+		}
+		cl, err := s.prov.ByID(q.ID)
+		if err != nil {
+			add(false, name, err.Error())
+			continue
+		}
 		c, cancel := ctx(r)
-		defer cancel()
 		if v, err := cl.Version(c); err != nil {
-			add(false, "Real qBittorrent", err.Error())
+			add(false, name, err.Error())
 		} else {
-			add(true, "Real qBittorrent", "connected, version "+v)
-			s.profileHealth(cl, c, add)
+			add(true, name, "connected, version "+v)
+			cats, err := cl.Categories(c)
+			qcats.merge(q.Name, cats, err)
 		}
+		cancel()
 	}
-	if scl, err := s.sabProv.Client(); err == nil {
-		c, cancel := ctx(r)
-		defer cancel()
-		if v, err := scl.Version(c); err != nil {
-			add(false, "Real SABnzbd", err.Error())
-		} else {
-			add(true, "Real SABnzbd", "connected, version "+v)
-			s.sabProfileHealth(scl, c, add)
+	if len(qcats.Errors) > 0 {
+		add(false, "qBittorrent categories", strings.Join(qcats.Errors, " "))
+	}
+	if qcats.Connected > 0 {
+		s.profileHealth(qcats, add)
+	}
+	for _, sb := range cfg.Sabs {
+		name := "Real " + sb.Name
+		if !sb.Active() {
+			add(true, name, "disabled")
+			continue
 		}
+		cl, err := s.sabProv.ByID(sb.ID)
+		if err != nil {
+			add(false, name, err.Error())
+			continue
+		}
+		c, cancel := ctx(r)
+		if v, err := cl.Version(c); err != nil {
+			add(false, name, err.Error())
+		} else {
+			add(true, name, "connected, version "+v)
+			cats, err := cl.Categories(c)
+			scats.merge(sb.Name, cats, err)
+		}
+		cancel()
+	}
+	if len(scats.Errors) > 0 {
+		add(false, "SABnzbd categories", strings.Join(scats.Errors, " "))
+	}
+	if scats.Connected > 0 {
+		s.sabProfileHealth(scats, add)
+	}
+	if len(cfg.Sabs) > 0 {
 		if cfg.EmulatedSab.APIKey == "" {
 			add(false, "Emulated SABnzbd", "the API key for the connected apps is not set; requests will be refused")
 		} else {
@@ -797,19 +390,20 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, k := range []string{"sonarr", "radarr"} {
-		u, key := appSaved(cfg, k)
-		if u == "" {
-			continue
+		for _, a := range cfg.Apps(k) {
+			if a.URL == "" {
+				continue
+			}
+			c, cancel := ctx(r)
+			if ac, err := arr.New(arr.Kind(k), a.URL, a.APIKey); err != nil {
+				add(false, a.Name, err.Error())
+			} else if rep := ac.Check(c); rep.Connected {
+				add(true, a.Name, "connected"+map[bool]string{true: ", version " + rep.Version, false: ""}[rep.Version != ""])
+			} else {
+				add(false, a.Name, rep.Error)
+			}
+			cancel()
 		}
-		c, cancel := ctx(r)
-		if ac, err := arr.New(arr.Kind(k), u, key); err != nil {
-			add(false, appLabel(k), err.Error())
-		} else if rep := ac.Check(c); rep.Connected {
-			add(true, appLabel(k), "connected"+map[bool]string{true: ", version " + rep.Version, false: ""}[rep.Version != ""])
-		} else {
-			add(false, appLabel(k), rep.Error)
-		}
-		cancel()
 	}
 	if len(s.cfg.Profiles()) == 0 {
 		add(false, "Profiles", "none yet: nothing will be processed. Add one under Profiles.")

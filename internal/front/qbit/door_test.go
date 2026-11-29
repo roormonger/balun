@@ -42,7 +42,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	if err := cfg.Update(func(s *config.Settings) {
-		s.Qbit = config.Qbit{URL: fake.URL, Username: "admin", Password: "secret"}
+		s.Qbits = []config.Qbit{{ID: "qbittorrent", Name: "qBittorrent", URL: fake.URL, Username: "admin", Password: "secret"}}
 		s.Emulated = config.EmulatedQbit{Username: "holy", Password: "pw"}
 	}); err != nil {
 		t.Fatal(err)

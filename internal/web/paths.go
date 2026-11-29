@@ -13,12 +13,19 @@ import (
 	"balun/internal/pathmap"
 )
 
-// savePathMap stores the folder mapping rules of one download client ("qbit", the
-// default, or "sab").
+// savePathMap stores the folder mapping rules of one download client.
 func (s *Server) savePathMap(w http.ResponseWriter, r *http.Request) {
+	kind, ok := clientKind(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if !savedClient(s.cfg.Get(), kind, id) {
+		writeErr(w, http.StatusNotFound, "no such download client")
+		return
+	}
 	var f struct {
-		Client string         `json:"client"`
-		Rules  []pathmap.Rule `json:"rules"`
+		Rules []pathmap.Rule `json:"rules"`
 	}
 	if !readJSON(w, r, &f) {
 		return
@@ -28,15 +35,18 @@ func (s *Server) savePathMap(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	switch f.Client {
-	case "", "qbit":
-		err = s.cfg.Update(func(c *config.Settings) { c.Qbit.PathMap = rules })
-	case "sab":
-		err = s.cfg.Update(func(c *config.Settings) { c.Sab.PathMap = rules })
-	default:
-		writeErr(w, http.StatusBadRequest, "unknown download client")
-		return
-	}
+	err = s.cfg.Update(func(c *config.Settings) {
+		for i := range c.Qbits {
+			if kind == "qbit" && c.Qbits[i].ID == id {
+				c.Qbits[i].PathMap = rules
+			}
+		}
+		for i := range c.Sabs {
+			if kind == "sab" && c.Sabs[i].ID == id {
+				c.Sabs[i].PathMap = rules
+			}
+		}
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
 		return
@@ -94,16 +104,19 @@ func (s *Server) checkPaths(w http.ResponseWriter, r *http.Request) {
 	eng := s.cfg.Engine()
 	rep := pathsReport{Mappings: []mappingCheck{}, Profiles: []profileCheck{}}
 
-	for _, m := range cfg.Qbit.PathMap {
-		rep.Mappings = append(rep.Mappings, mappingCheck{Source: "qBittorrent", Client: m.Client, App: m.App, Info: fsutil.Stat(m.App)})
+	for _, q := range cfg.Qbits {
+		for _, m := range q.PathMap {
+			rep.Mappings = append(rep.Mappings, mappingCheck{Source: q.Name, Client: m.Client, App: m.App, Info: fsutil.Stat(m.App)})
+		}
 	}
-	for _, m := range cfg.Sab.PathMap {
-		rep.Mappings = append(rep.Mappings, mappingCheck{Source: "SABnzbd", Client: m.Client, App: m.App, Info: fsutil.Stat(m.App)})
+	for _, sb := range cfg.Sabs {
+		for _, m := range sb.PathMap {
+			rep.Mappings = append(rep.Mappings, mappingCheck{Source: sb.Name, Client: m.Client, App: m.App, Info: fsutil.Stat(m.App)})
+		}
 	}
 	rep.Work = s.dirCheck(eng.WorkDir, req.Create)
 
-	cl, clErr := s.prov.Client()
-	scl, sclErr := s.sabProv.Client()
+	qcls, scls := s.prov.All(), s.sabProv.All()
 	for _, p := range s.cfg.Profiles() {
 		pc := profileCheck{ID: p.ID, Name: p.Name, Category: p.Category, Samples: []sampleCheck{}}
 		if p.Category == "" {
@@ -113,10 +126,12 @@ func (s *Server) checkPaths(w http.ResponseWriter, r *http.Request) {
 
 		// Real jobs make the best test: translate the path the client reports for them.
 		if p.Category != "" {
-			if clErr != nil {
+			if len(qcls) == 0 {
 				notes = append(notes, "Connect qBittorrent first to test with real downloads.")
-			} else {
-				ss, note := s.sampleJobs(r, cl, p.Category, cfg.Qbit.PathMap)
+			}
+			for _, nc := range qcls {
+				q, _ := cfg.QbitByID(nc.ID)
+				ss, note := s.sampleJobs(r, nc, p.Category, q.PathMap)
 				pc.Samples = append(pc.Samples, ss...)
 				if note != "" {
 					notes = append(notes, note)
@@ -124,10 +139,12 @@ func (s *Server) checkPaths(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if p.SabCategory != "" {
-			if sclErr != nil {
+			if len(scls) == 0 {
 				notes = append(notes, "Connect SABnzbd first to test with real downloads.")
-			} else {
-				ss, note := s.sampleSabJobs(r, scl, p.SabCategory, cfg.Sab.PathMap)
+			}
+			for _, nc := range scls {
+				sb, _ := cfg.SabByID(nc.ID)
+				ss, note := s.sampleSabJobs(r, nc, p.SabCategory, sb.PathMap)
 				pc.Samples = append(pc.Samples, ss...)
 				if note != "" {
 					notes = append(notes, note)
@@ -159,17 +176,17 @@ func (s *Server) checkPaths(w http.ResponseWriter, r *http.Request) {
 }
 
 // sampleJobs resolves up to five of a category's real jobs through the folder mapping.
-func (s *Server) sampleJobs(r *http.Request, cl *backend.Client, category string, rules []pathmap.Rule) ([]sampleCheck, string) {
+func (s *Server) sampleJobs(r *http.Request, nc backend.Named, category string, rules []pathmap.Rule) ([]sampleCheck, string) {
 	out := []sampleCheck{}
 	c, cancel := ctx(r)
 	defer cancel()
-	ts, err := cl.TorrentsInCategory(c, category)
+	ts, err := nc.Client.TorrentsInCategory(c, category)
 	if err != nil {
-		return out, "Could not read qBittorrent: " + err.Error()
+		return out, "Could not read " + nc.Name + ": " + err.Error()
 	}
 	note := ""
 	if len(ts) == 0 {
-		note = "No jobs in this category yet, so only the folders were checked."
+		note = "No jobs in " + nc.Name + " in this category yet, so only the folders were checked."
 	}
 	for i, t := range ts {
 		if i == 5 {
@@ -180,7 +197,7 @@ func (s *Server) sampleJobs(r *http.Request, cl *backend.Client, category string
 			cp = strings.TrimRight(t.SavePath, `/\`) + "/" + t.Name
 		}
 		ap, mapped := pathmap.Map(rules, cp)
-		sc := sampleCheck{Source: "qBittorrent", Name: t.Name, ClientPath: cp, AppPath: ap, Mapped: mapped}
+		sc := sampleCheck{Source: nc.Name, Name: t.Name, ClientPath: cp, AppPath: ap, Mapped: mapped}
 		if _, err := os.Stat(ap); err != nil {
 			sc.Error = "not found at this path from inside the app"
 			if !mapped {
@@ -196,13 +213,13 @@ func (s *Server) sampleJobs(r *http.Request, cl *backend.Client, category string
 
 // sampleSabJobs resolves up to five finished downloads of a SABnzbd category through the
 // folder mapping. Only finished downloads have a folder on disk to check.
-func (s *Server) sampleSabJobs(r *http.Request, cl *sabbackend.Client, category string, rules []pathmap.Rule) ([]sampleCheck, string) {
+func (s *Server) sampleSabJobs(r *http.Request, nc sabbackend.Named, category string, rules []pathmap.Rule) ([]sampleCheck, string) {
 	out := []sampleCheck{}
 	c, cancel := ctx(r)
 	defer cancel()
-	js, err := cl.JobsInCategory(c, category)
+	js, err := nc.Client.JobsInCategory(c, category)
 	if err != nil {
-		return out, "Could not read SABnzbd: " + err.Error()
+		return out, "Could not read " + nc.Name + ": " + err.Error()
 	}
 	for _, j := range js {
 		if j.Storage == "" {
@@ -212,11 +229,11 @@ func (s *Server) sampleSabJobs(r *http.Request, cl *sabbackend.Client, category 
 			break
 		}
 		ap, mapped := pathmap.Map(rules, j.Storage)
-		sc := sampleCheck{Source: "SABnzbd", Name: j.Name, ClientPath: j.Storage, AppPath: ap, Mapped: mapped}
+		sc := sampleCheck{Source: nc.Name, Name: j.Name, ClientPath: j.Storage, AppPath: ap, Mapped: mapped}
 		if _, err := os.Stat(ap); err != nil {
 			sc.Error = "not found at this path from inside the app"
 			if !mapped {
-				sc.Error += " (no mapping rule matched; add one if SABnzbd uses a different path)"
+				sc.Error += " (no mapping rule matched; add one if " + nc.Name + " uses a different path)"
 			}
 		} else {
 			sc.Exists = true
@@ -224,7 +241,7 @@ func (s *Server) sampleSabJobs(r *http.Request, cl *sabbackend.Client, category 
 		out = append(out, sc)
 	}
 	if len(out) == 0 {
-		return out, "No finished downloads in the usenet category yet, so there is no SABnzbd folder to check."
+		return out, "No finished downloads in the usenet category in " + nc.Name + " yet, so there is no folder to check."
 	}
 	return out, ""
 }

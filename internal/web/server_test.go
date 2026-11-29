@@ -88,7 +88,17 @@ func call(t *testing.T, method, url string, body any) (int, map[string]any) {
 	return resp.StatusCode, out
 }
 
-func qbitView(m map[string]any) map[string]any { return m["qbit"].(map[string]any) }
+func qbitView(m map[string]any) map[string]any { return clientOf(m, "qbit") }
+
+// clientOf returns the first saved download client of a kind from a clients view (nil if none).
+func clientOf(m map[string]any, kind string) map[string]any {
+	for _, c := range m["clients"].([]any) {
+		if cv := c.(map[string]any); cv["kind"] == kind {
+			return cv
+		}
+	}
+	return nil
+}
 
 func TestReadEndpointsWorkUnconfigured(t *testing.T) {
 	srv, _, _ := setup(t)
@@ -122,29 +132,29 @@ func TestSetupFlow(t *testing.T) {
 
 	// a failed test must not save anything
 	code, _ := call(t, "POST", api+"/clients/qbit/test", map[string]string{"url": fake.URL, "username": "admin", "password": "nope"})
-	if code == 200 || cfg.Get().Qbit.URL != "" {
+	if code == 200 || len(cfg.Get().Qbits) != 0 {
 		t.Fatalf("bad test accepted or saved (code %d)", code)
 	}
 	code, out := call(t, "POST", api+"/clients/qbit/test", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
 	if code != 200 || out["version"] != "v5.0.0" {
 		t.Fatalf("good test: %d %v", code, out)
 	}
-	if cfg.Get().Qbit.URL != "" {
+	if len(cfg.Get().Qbits) != 0 {
 		t.Fatal("test must not save")
 	}
 
-	code, out = call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL + "/", "username": "admin", "password": "secret"})
-	if code != 200 || cfg.Get().Qbit.URL != fake.URL || cfg.Get().Qbit.Password != "secret" {
-		t.Fatalf("save: %d %+v", code, cfg.Get().Qbit)
+	code, out = call(t, "PUT", api+"/clients/qbit/new", map[string]string{"url": fake.URL + "/", "username": "admin", "password": "secret"})
+	if code != 200 || len(cfg.Get().Qbits) != 1 || cfg.Get().Qbits[0].URL != fake.URL || cfg.Get().Qbits[0].Password != "secret" || out["savedId"] != "qbittorrent" {
+		t.Fatalf("save: %d %+v", code, cfg.Get().Qbits)
 	}
 	if q := qbitView(out); q["connected"] != true {
 		t.Fatalf("view after save: %v", q)
 	}
 
 	// re-saving with a blank password and the same URL keeps the password
-	call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": ""})
-	if cfg.Get().Qbit.Password != "secret" {
-		t.Fatalf("blank password wiped state: %+v", cfg.Get().Qbit)
+	call(t, "PUT", api+"/clients/qbit/qbittorrent", map[string]string{"url": fake.URL, "username": "admin", "password": ""})
+	if cfg.Get().Qbits[0].Password != "secret" {
+		t.Fatalf("blank password wiped state: %+v", cfg.Get().Qbits)
 	}
 
 	if code, _ = call(t, "PUT", api+"/clients/emulated", map[string]string{"username": "holy", "password": ""}); code != 400 {
@@ -222,7 +232,7 @@ func TestProfilesAPI(t *testing.T) {
 		t.Fatalf("a profile without a connected client must be refused, got %d", code)
 	}
 
-	call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
+	call(t, "PUT", api+"/clients/qbit/new", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
 	_, out = call(t, "GET", api+"/profiles", nil)
 	if out["connected"] != true || len(out["categories"].([]any)) != 2 {
 		t.Fatalf("connected view: %v", out["_raw"])
@@ -322,26 +332,26 @@ func TestSabSetupProfilesJobsAndHealth(t *testing.T) {
 
 	// a wrong key is reported in SABnzbd's own words and nothing is saved
 	code, out := call(t, "POST", api+"/clients/sab/test", map[string]string{"url": fsab.URL, "apiKey": "wrong"})
-	if code == 200 || !strings.Contains(out["error"].(string), "API Key Incorrect") || cfg.Get().Sab.URL != "" {
+	if code == 200 || !strings.Contains(out["error"].(string), "API Key Incorrect") || len(cfg.Get().Sabs) != 0 {
 		t.Fatalf("bad key: %d %v", code, out["error"])
 	}
 	if code, out = call(t, "POST", api+"/clients/sab/test", map[string]string{"url": fsab.URL, "apiKey": testutil.SabKey}); code != 200 || out["version"] != "4.3.2" {
 		t.Fatalf("good test: %d %v", code, out)
 	}
-	if code, _ = call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL, "apiKey": ""}); code != 400 {
+	if code, _ = call(t, "PUT", api+"/clients/sab/new", map[string]string{"url": fsab.URL, "apiKey": ""}); code != 400 {
 		t.Fatalf("saving without a key must be refused, got %d", code)
 	}
-	code, out = call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL + "/", "apiKey": testutil.SabKey})
-	if code != 200 || cfg.Get().Sab.URL != fsab.URL || cfg.Get().Sab.APIKey != testutil.SabKey {
-		t.Fatalf("save: %d %+v", code, cfg.Get().Sab)
+	code, out = call(t, "PUT", api+"/clients/sab/new", map[string]string{"url": fsab.URL + "/", "apiKey": testutil.SabKey})
+	if code != 200 || len(cfg.Get().Sabs) != 1 || cfg.Get().Sabs[0].URL != fsab.URL || cfg.Get().Sabs[0].APIKey != testutil.SabKey {
+		t.Fatalf("save: %d %+v", code, cfg.Get().Sabs)
 	}
-	sv := out["sab"].(map[string]any)
+	sv := clientOf(out, "sab")
 	if sv["connected"] != true || sv["version"] != "4.3.2" || sv["hasKey"] != true {
 		t.Fatalf("sab view: %v", sv)
 	}
 	// a blank key keeps the saved one
-	call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL, "apiKey": ""})
-	if cfg.Get().Sab.APIKey != testutil.SabKey {
+	call(t, "PUT", api+"/clients/sab/sab", map[string]string{"url": fsab.URL, "apiKey": ""})
+	if cfg.Get().Sabs[0].APIKey != testutil.SabKey {
 		t.Fatal("blank key wiped the saved one")
 	}
 
@@ -419,7 +429,7 @@ func TestSabPathMappingAndCheck(t *testing.T) {
 	srv, cfg, _, fsab := setupBoth(t)
 	api := srv.URL + "/api"
 	root := t.TempDir()
-	call(t, "PUT", api+"/clients/sab", map[string]string{"url": fsab.URL, "apiKey": testutil.SabKey})
+	call(t, "PUT", api+"/clients/sab/new", map[string]string{"url": fsab.URL, "apiKey": testutil.SabKey})
 	p := newProfile("Usenet movies", "", filepath.ToSlash(filepath.Join(root, "out")))
 	p.SabCategory = "movies"
 	eng := cfg.Engine()
@@ -442,12 +452,12 @@ func TestSabPathMappingAndCheck(t *testing.T) {
 	// map SABnzbd's /downloads to a real folder holding the job's folder
 	dl := filepath.Join(root, "downloads")
 	os.MkdirAll(filepath.Join(dl, "complete", "movies", "Movie.2024.1080p"), 0o755)
-	code, view := call(t, "PUT", api+"/clients/pathmap", map[string]any{"client": "sab", "rules": []map[string]string{{"client": "/downloads/", "app": filepath.ToSlash(dl)}}})
-	if code != 200 || len(view["sab"].(map[string]any)["pathMap"].([]any)) != 1 || len(qbitView(view)["pathMap"].([]any)) != 0 {
+	code, view := call(t, "PUT", api+"/clients/sab/sab/pathmap", map[string]any{"rules": []map[string]string{{"client": "/downloads/", "app": filepath.ToSlash(dl)}}})
+	if code != 200 || len(clientOf(view, "sab")["pathMap"].([]any)) != 1 {
 		t.Fatalf("save sab mapping: %d %v", code, view["_raw"])
 	}
-	if cfg.Get().Sab.PathMap[0].Client != "/downloads" {
-		t.Fatalf("not normalised: %+v", cfg.Get().Sab.PathMap)
+	if cfg.Get().Sabs[0].PathMap[0].Client != "/downloads" {
+		t.Fatalf("not normalised: %+v", cfg.Get().Sabs[0].PathMap)
 	}
 	_, rep = call(t, "POST", api+"/paths/check", nil)
 	s0 = prof(rep)["samples"].([]any)[0].(map[string]any)
@@ -457,7 +467,7 @@ func TestSabPathMappingAndCheck(t *testing.T) {
 	if m := rep["mappings"].([]any)[0].(map[string]any); m["source"] != "SABnzbd" {
 		t.Fatalf("mapping source: %v", m)
 	}
-	if code, _ = call(t, "PUT", api+"/clients/pathmap", map[string]any{"client": "other", "rules": []map[string]string{}}); code != 400 {
+	if code, _ = call(t, "PUT", api+"/clients/other/x/pathmap", map[string]any{"rules": []map[string]string{}}); code != 404 {
 		t.Fatalf("unknown client accepted: %d", code)
 	}
 }

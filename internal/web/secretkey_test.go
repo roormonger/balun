@@ -77,9 +77,9 @@ func TestRevealAllStoredKeysAndPasswords(t *testing.T) {
 	srv, cfg, _ := setup(t)
 	b := newBrowser(t, srv.URL)
 	cfg.Update(func(s *config.Settings) {
-		s.Qbit = config.Qbit{URL: "http://127.0.0.1:1", Username: "admin", Password: "qbit-password-xyz", APIKey: "qbt_key_xyz"}
+		s.Qbits = []config.Qbit{{ID: "qbittorrent", Name: "qBittorrent", URL: "http://127.0.0.1:1", Username: "admin", Password: "qbit-password-xyz", APIKey: "qbt_key_xyz"}}
 		s.Emulated = config.EmulatedQbit{Username: "holy", Password: "emu-password-xyz", APIKey: "emu-key-xyz"}
-		s.Sab = config.Sab{URL: "http://127.0.0.1:1", APIKey: "sab-key-xyz"}
+		s.Sabs = []config.Sab{{ID: "sab", Name: "SABnzbd", URL: "http://127.0.0.1:1", APIKey: "sab-key-xyz"}}
 		s.EmulatedSab = config.EmulatedSab{APIKey: "emu-sab-key-xyz"}
 		s.HolyArrs = config.HolyArrs{URL: "http://127.0.0.1:1", APIKey: "holyarrs-key-xyz"}
 	})
@@ -98,12 +98,15 @@ func TestRevealAllStoredKeysAndPasswords(t *testing.T) {
 		t.Fatalf("reveal: %d %v", code, o["_raw"])
 	}
 	for field, want := range map[string]string{
-		"qbitPassword": "qbit-password-xyz", "qbitApiKey": "qbt_key_xyz", "emulatedPassword": "emu-password-xyz",
-		"emulatedApiKey": "emu-key-xyz", "sabApiKey": "sab-key-xyz", "emulatedSabApiKey": "emu-sab-key-xyz", "holyarrsApiKey": "holyarrs-key-xyz",
+		"emulatedPassword": "emu-password-xyz", "emulatedApiKey": "emu-key-xyz", "emulatedSabApiKey": "emu-sab-key-xyz", "holyarrsApiKey": "holyarrs-key-xyz",
 	} {
 		if o[field] != want {
 			t.Errorf("%s = %v, want %q", field, o[field], want)
 		}
+	}
+	q := o["qbit"].(map[string]any)["qbittorrent"].(map[string]any)
+	if q["password"] != "qbit-password-xyz" || q["apiKey"] != "qbt_key_xyz" || o["sab"].(map[string]any)["sab"] != "sab-key-xyz" {
+		t.Errorf("per-client keys: %v", o["_raw"])
 	}
 	if key, _, _ := cfg.SecretKey(); o["encryptionKey"] != key || key == "" {
 		t.Fatalf("the key-file encryption key is included: %v", o["encryptionKey"])
@@ -128,7 +131,9 @@ func TestRevealAllStoredKeysAndPasswords(t *testing.T) {
 func TestRevealAllWorksWithAnEnvironmentPasswordAndIsRateLimited(t *testing.T) {
 	t.Setenv("GUI_PASSWORD", "from-compose-file")
 	srv, cfg, _ := setup(t)
-	cfg.Update(func(s *config.Settings) { s.Sab = config.Sab{URL: "http://127.0.0.1:1", APIKey: "sab-key-xyz"} })
+	cfg.Update(func(s *config.Settings) {
+		s.Sabs = []config.Sab{{ID: "sab", Name: "SABnzbd", URL: "http://127.0.0.1:1", APIKey: "sab-key-xyz"}}
+	})
 	b := newBrowser(t, srv.URL)
 	b.call("POST", "/api/auth/login", map[string]string{"password": "from-compose-file"})
 

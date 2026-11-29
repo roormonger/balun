@@ -84,17 +84,22 @@ func (s *Server) revealSecretKey(w http.ResponseWriter, r *http.Request) {
 
 func clientAddr(r *http.Request) string { return r.RemoteAddr }
 
+type revealedQbit struct {
+	Password string `json:"password"`
+	APIKey   string `json:"apiKey"`
+}
+
 // revealedSecrets is every stored credential in plain text, for the Settings page's "Reveal keys".
 type revealedSecrets struct {
-	QbitPassword      string `json:"qbitPassword"`
-	QbitAPIKey        string `json:"qbitApiKey"`
-	EmulatedPassword  string `json:"emulatedPassword"`
-	EmulatedAPIKey    string `json:"emulatedApiKey"`
-	SabAPIKey         string `json:"sabApiKey"`
-	EmulatedSabAPIKey string `json:"emulatedSabApiKey"`
-	HolyArrsAPIKey    string `json:"holyarrsApiKey"`
-	SonarrAPIKey      string `json:"sonarrApiKey"`
-	RadarrAPIKey      string `json:"radarrApiKey"`
+	// Qbit, Sab, Sonarr and Radarr hold the credentials of each saved entry, by its id.
+	Qbit              map[string]revealedQbit `json:"qbit"`
+	Sab               map[string]string       `json:"sab"`
+	Sonarr            map[string]string       `json:"sonarr"`
+	Radarr            map[string]string       `json:"radarr"`
+	EmulatedPassword  string                  `json:"emulatedPassword"`
+	EmulatedAPIKey    string                  `json:"emulatedApiKey"`
+	EmulatedSabAPIKey string                  `json:"emulatedSabApiKey"`
+	HolyArrsAPIKey    string                  `json:"holyarrsApiKey"`
 	// EncryptionKey is set only when the key lives in the key file (otherwise the user has it already).
 	EncryptionKey string `json:"encryptionKey,omitempty"`
 }
@@ -113,10 +118,21 @@ func (s *Server) revealAllSecrets(w http.ResponseWriter, r *http.Request) {
 	}
 	c := s.cfg.Get()
 	out := revealedSecrets{
-		QbitPassword: c.Qbit.Password, QbitAPIKey: c.Qbit.APIKey,
+		Qbit: map[string]revealedQbit{}, Sab: map[string]string{}, Sonarr: map[string]string{}, Radarr: map[string]string{},
 		EmulatedPassword: c.Emulated.Password, EmulatedAPIKey: c.Emulated.APIKey,
-		SabAPIKey: c.Sab.APIKey, EmulatedSabAPIKey: c.EmulatedSab.APIKey,
-		HolyArrsAPIKey: c.HolyArrs.APIKey, SonarrAPIKey: c.Sonarr.APIKey, RadarrAPIKey: c.Radarr.APIKey,
+		EmulatedSabAPIKey: c.EmulatedSab.APIKey, HolyArrsAPIKey: c.HolyArrs.APIKey,
+	}
+	for _, q := range c.Qbits {
+		out.Qbit[q.ID] = revealedQbit{q.Password, q.APIKey}
+	}
+	for _, sb := range c.Sabs {
+		out.Sab[sb.ID] = sb.APIKey
+	}
+	for _, a := range c.Sonarrs {
+		out.Sonarr[a.ID] = a.APIKey
+	}
+	for _, a := range c.Radarrs {
+		out.Radarr[a.ID] = a.APIKey
 	}
 	if key, _, ok := s.cfg.SecretKey(); ok {
 		out.EncryptionKey = key

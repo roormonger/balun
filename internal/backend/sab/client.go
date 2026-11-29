@@ -323,34 +323,81 @@ func (c *Client) JobsInCategory(ctx context.Context, category string) ([]Job, er
 	return out, nil
 }
 
-// Provider hands out a Client that always matches the current settings.
+// ErrNoSuchClient means no download client has the id the request named.
+var ErrNoSuchClient = errors.New("no such SABnzbd")
+
+// Provider hands out a Client for each saved SABnzbd that always matches the current settings.
 type Provider struct {
 	cfg *config.Service
 
-	mu  sync.Mutex
+	mu    sync.Mutex
+	cache map[string]cached
+}
+
+type cached struct {
 	key string
 	cl  *Client
 }
 
-// NewProvider creates a Provider.
-func NewProvider(cfg *config.Service) *Provider { return &Provider{cfg: cfg} }
+// Named is a download client with the name it is saved under.
+type Named struct {
+	ID, Name string
+	Client   *Client
+}
 
-// Client returns the client for the saved settings, or ErrNotConfigured.
-func (p *Provider) Client() (*Client, error) {
-	s := p.cfg.Get().Sab
-	if strings.TrimSpace(s.URL) == "" || s.Disabled {
-		return nil, ErrNotConfigured
-	}
+// NewProvider creates a Provider.
+func NewProvider(cfg *config.Service) *Provider {
+	return &Provider{cfg: cfg, cache: map[string]cached{}}
+}
+
+func (p *Provider) build(s config.Sab) (*Client, error) {
 	key := s.URL + "\x00" + s.APIKey
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.cl != nil && p.key == key {
-		return p.cl, nil
+	if c, ok := p.cache[s.ID]; ok && c.key == key {
+		return c.cl, nil
 	}
 	cl, err := New(s.URL, s.APIKey)
 	if err != nil {
 		return nil, err
 	}
-	p.cl, p.key = cl, key
+	p.cache[s.ID] = cached{key, cl}
 	return cl, nil
+}
+
+// Client returns the client of the first saved, enabled SABnzbd (the one requests without an id
+// go to), or ErrNotConfigured.
+func (p *Provider) Client() (*Client, error) {
+	for _, s := range p.cfg.Get().Sabs {
+		if s.Active() {
+			return p.build(s)
+		}
+	}
+	return nil, ErrNotConfigured
+}
+
+// ByID returns the client with this id. A disabled or unknown one is an error.
+func (p *Provider) ByID(id string) (*Client, error) {
+	s, ok := p.cfg.Get().SabByID(id)
+	switch {
+	case !ok:
+		return nil, ErrNoSuchClient
+	case !s.Active():
+		return nil, ErrNotConfigured
+	}
+	return p.build(s)
+}
+
+// All returns every saved, enabled SABnzbd. One that cannot be built (a bad address) is skipped.
+func (p *Provider) All() []Named {
+	var out []Named
+	for _, s := range p.cfg.Get().Sabs {
+		if !s.Active() {
+			continue
+		}
+		if cl, err := p.build(s); err == nil {
+			out = append(out, Named{s.ID, s.Name, cl})
+		}
+	}
+	return out
 }

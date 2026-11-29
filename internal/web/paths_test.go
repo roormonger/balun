@@ -13,7 +13,7 @@ func TestPathMappingAndCheck(t *testing.T) {
 	root := t.TempDir()
 
 	// real client setup, so the check can use its jobs as samples
-	call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
+	call(t, "PUT", api+"/clients/qbit/new", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
 
 	// the "downloads" mount as this app sees it, containing the job's folder
 	dl := filepath.Join(root, "downloads")
@@ -30,7 +30,7 @@ func TestPathMappingAndCheck(t *testing.T) {
 	prof := func(rep map[string]any) map[string]any { return rep["profiles"].([]any)[0].(map[string]any) }
 
 	// bad mapping rows are refused and not saved
-	if code, _ := call(t, "PUT", api+"/clients/pathmap", map[string]any{"rules": []map[string]string{{"client": "relative", "app": "/x"}}}); code != 400 {
+	if code, _ := call(t, "PUT", api+"/clients/qbit/qbittorrent/pathmap", map[string]any{"rules": []map[string]string{{"client": "relative", "app": "/x"}}}); code != 400 {
 		t.Fatalf("relative path accepted: %d", code)
 	}
 
@@ -42,11 +42,11 @@ func TestPathMappingAndCheck(t *testing.T) {
 	}
 
 	// map /data/torrents -> our downloads mount
-	code, view := call(t, "PUT", api+"/clients/pathmap", map[string]any{"rules": []map[string]string{{"client": "/data/torrents/", "app": filepath.ToSlash(dl)}}})
+	code, view := call(t, "PUT", api+"/clients/qbit/qbittorrent/pathmap", map[string]any{"rules": []map[string]string{{"client": "/data/torrents/", "app": filepath.ToSlash(dl)}}})
 	if code != 200 || len(qbitView(view)["pathMap"].([]any)) != 1 {
 		t.Fatalf("save mapping: %d %v", code, view)
 	}
-	if got := cfg.Get().Qbit.PathMap[0].Client; got != "/data/torrents" {
+	if got := cfg.Get().Qbits[0].PathMap[0].Client; got != "/data/torrents" {
 		t.Fatalf("mapping not normalised: %q", got)
 	}
 	_, rep = call(t, "POST", api+"/paths/check", nil)

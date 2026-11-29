@@ -41,7 +41,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	if err := cfg.Update(func(s *config.Settings) {
-		s.Sab = config.Sab{URL: fake.URL, APIKey: testutil.SabKey}
+		s.Sabs = []config.Sab{{ID: "sab", Name: "SABnzbd", URL: fake.URL, APIKey: testutil.SabKey}}
 		s.EmulatedSab = config.EmulatedSab{APIKey: holyKey}
 	}); err != nil {
 		t.Fatal(err)
@@ -200,7 +200,7 @@ func TestLogNeverContainsSecrets(t *testing.T) {
 
 func TestBackendNotConfigured(t *testing.T) {
 	e := setup(t)
-	e.cfg.Update(func(s *config.Settings) { s.Sab = config.Sab{} })
+	e.cfg.Update(func(s *config.Settings) { s.Sabs = nil })
 	if code, _, _ := e.get(t, "/api?mode=queue&apikey="+holyKey); code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d", code)
 	}

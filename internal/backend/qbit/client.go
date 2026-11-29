@@ -284,30 +284,40 @@ func (c *Client) TorrentsInCategory(ctx context.Context, category string) ([]Tor
 	return out, nil
 }
 
-// Provider hands out a Client that always matches the current settings,
-// rebuilding it (and so its session) when the URL or credentials change.
+// ErrNoSuchClient means no download client has the id the request named.
+var ErrNoSuchClient = errors.New("no such qBittorrent")
+
+// Provider hands out a Client for each saved qBittorrent that always matches the current
+// settings, rebuilding it (and so its session) when the URL or credentials change.
 type Provider struct {
 	cfg *config.Service
 
-	mu  sync.Mutex
+	mu    sync.Mutex
+	cache map[string]cached
+}
+
+type cached struct {
 	key string
 	cl  *Client
 }
 
-// NewProvider creates a Provider.
-func NewProvider(cfg *config.Service) *Provider { return &Provider{cfg: cfg} }
+// Named is a download client with the name it is saved under.
+type Named struct {
+	ID, Name string
+	Client   *Client
+}
 
-// Client returns the client for the saved settings, or ErrNotConfigured.
-func (p *Provider) Client() (*Client, error) {
-	q := p.cfg.Get().Qbit
-	if strings.TrimSpace(q.URL) == "" || q.Disabled {
-		return nil, ErrNotConfigured
-	}
+// NewProvider creates a Provider.
+func NewProvider(cfg *config.Service) *Provider {
+	return &Provider{cfg: cfg, cache: map[string]cached{}}
+}
+
+func (p *Provider) build(q config.Qbit) (*Client, error) {
 	key := q.URL + "\x00" + q.Username + "\x00" + q.Password + "\x00" + q.APIKey
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.cl != nil && p.key == key {
-		return p.cl, nil
+	if c, ok := p.cache[q.ID]; ok && c.key == key {
+		return c.cl, nil
 	}
 	var cl *Client
 	var err error
@@ -319,6 +329,43 @@ func (p *Provider) Client() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.cl, p.key = cl, key
+	p.cache[q.ID] = cached{key, cl}
 	return cl, nil
+}
+
+// Client returns the client of the first saved, enabled qBittorrent (the one requests without
+// an id go to), or ErrNotConfigured.
+func (p *Provider) Client() (*Client, error) {
+	for _, q := range p.cfg.Get().Qbits {
+		if q.Active() {
+			return p.build(q)
+		}
+	}
+	return nil, ErrNotConfigured
+}
+
+// ByID returns the client with this id. A disabled or unknown one is an error.
+func (p *Provider) ByID(id string) (*Client, error) {
+	q, ok := p.cfg.Get().QbitByID(id)
+	switch {
+	case !ok:
+		return nil, ErrNoSuchClient
+	case !q.Active():
+		return nil, ErrNotConfigured
+	}
+	return p.build(q)
+}
+
+// All returns every saved, enabled qBittorrent. One that cannot be built (a bad address) is skipped.
+func (p *Provider) All() []Named {
+	var out []Named
+	for _, q := range p.cfg.Get().Qbits {
+		if !q.Active() {
+			continue
+		}
+		if cl, err := p.build(q); err == nil {
+			out = append(out, Named{q.ID, q.Name, cl})
+		}
+	}
+	return out
 }

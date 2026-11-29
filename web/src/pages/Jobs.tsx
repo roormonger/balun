@@ -68,9 +68,9 @@ function DownloadJobs() {
             </Table.Header>
             <Table.Body renderEmptyState={() => <span className="text-muted">No downloads right now.</span>}>
               {data.jobs.map((t) => (
-                <Table.Row key={t.client + t.hash} id={t.client + t.hash}>
+                <Table.Row key={t.clientId + t.hash} id={t.clientId + t.hash}>
                   <Table.Cell className="break-all">{t.name}</Table.Cell>
-                  <Table.Cell>{t.client === 'sab' ? 'SABnzbd' : 'qBittorrent'}</Table.Cell>
+                  <Table.Cell>{t.clientName || (t.client === 'sab' ? 'SABnzbd' : 'qBittorrent')}</Table.Cell>
                   <Table.Cell>{t.profile}</Table.Cell>
                   <Table.Cell>{t.state}</Table.Cell>
                   <Table.Cell>

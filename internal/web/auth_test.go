@@ -210,12 +210,12 @@ func TestQbittorrentAPIKeyThroughTheAPI(t *testing.T) {
 	if code, o = call(t, "POST", api+"/clients/qbit/test", map[string]string{"url": fake.URL, "method": "key"}); code != 400 {
 		t.Fatalf("no key at all: %d %v", code, o["_raw"])
 	}
-	code, o = call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "method": "key", "apiKey": "qbt_realkey", "username": "ignored", "password": "ignored"})
+	code, o = call(t, "PUT", api+"/clients/qbit/new", map[string]string{"url": fake.URL, "method": "key", "apiKey": "qbt_realkey", "username": "ignored", "password": "ignored"})
 	q := qbitView(o)
 	if code != 200 || q["connected"] != true || q["method"] != "key" || q["hasApiKey"] != true || q["hasPassword"] != false {
 		t.Fatalf("save key: %d %v", code, o["_raw"])
 	}
-	if s := cfg.Get().Qbit; s.APIKey != "qbt_realkey" || s.Username != "" || s.Password != "" {
+	if s := cfg.Get().Qbits[0]; s.APIKey != "qbt_realkey" || s.Username != "" || s.Password != "" {
 		t.Fatalf("settings: %+v", s)
 	}
 	if fake.LoginCount() != 0 {
@@ -226,10 +226,10 @@ func TestQbittorrentAPIKeyThroughTheAPI(t *testing.T) {
 	}
 
 	// a blank key keeps the saved one at the same address, and never at another one
-	if code, o = call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "method": "key"}); code != 200 || cfg.Get().Qbit.APIKey != "qbt_realkey" {
+	if code, o = call(t, "PUT", api+"/clients/qbit/qbittorrent", map[string]string{"url": fake.URL, "method": "key"}); code != 200 || cfg.Get().Qbits[0].APIKey != "qbt_realkey" {
 		t.Fatalf("keep: %d %v", code, o["_raw"])
 	}
-	if code, o = call(t, "PUT", api+"/clients/qbit", map[string]string{"url": "http://192.0.2.1:8080", "method": "key"}); code != 400 || !strings.Contains(o["error"].(string), "type the API key again") {
+	if code, o = call(t, "PUT", api+"/clients/qbit/qbittorrent", map[string]string{"url": "http://192.0.2.1:8080", "method": "key"}); code != 400 || !strings.Contains(o["error"].(string), "type the API key again") {
 		t.Fatalf("new host: %d %v", code, o["_raw"])
 	}
 	// categories work through the key
@@ -239,12 +239,12 @@ func TestQbittorrentAPIKeyThroughTheAPI(t *testing.T) {
 
 	// switching back to a password clears the key
 	fake.APIKey = ""
-	code, o = call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
-	if code != 200 || qbitView(o)["method"] != "password" || cfg.Get().Qbit.APIKey != "" {
+	code, o = call(t, "PUT", api+"/clients/qbit/qbittorrent", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
+	if code != 200 || qbitView(o)["method"] != "password" || cfg.Get().Qbits[0].APIKey != "" {
 		t.Fatalf("back to a password: %d %v", code, o["_raw"])
 	}
 	// the saved password is not sent to another host either
-	if code, o = call(t, "PUT", api+"/clients/qbit", map[string]string{"url": "http://192.0.2.1:8080", "username": "admin"}); code != 400 || !strings.Contains(o["error"].(string), "type the password again") {
+	if code, o = call(t, "PUT", api+"/clients/qbit/qbittorrent", map[string]string{"url": "http://192.0.2.1:8080", "username": "admin"}); code != 400 || !strings.Contains(o["error"].(string), "type the password again") {
 		t.Fatalf("password, new host: %d %v", code, o["_raw"])
 	}
 }
@@ -252,7 +252,7 @@ func TestQbittorrentAPIKeyThroughTheAPI(t *testing.T) {
 func TestEmulatedQbittorrentAcceptsAKeyInsteadOfALogin(t *testing.T) {
 	srv, cfg, fake := setup(t)
 	api := srv.URL + "/api"
-	call(t, "PUT", api+"/clients/qbit", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
+	call(t, "PUT", api+"/clients/qbit/new", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
 	if code, _ := call(t, "PUT", api+"/clients/emulated", map[string]string{}); code != 400 {
 		t.Fatalf("nothing set: %d", code)
 	}

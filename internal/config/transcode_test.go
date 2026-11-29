@@ -183,7 +183,7 @@ func TestMigrationFromSinglePolicy(t *testing.T) {
 	if e.WorkDir != "/scratch" || e.Queue.Concurrency != 3 || e.Queue.FailurePolicy != "fail_closed" || e.Progress.DownloadShare != 0.8 {
 		t.Fatalf("engine: %+v", e)
 	}
-	if cfg.Get().Qbit.URL != "http://q" {
+	if q := cfg.Get().Qbits; len(q) != 1 || q[0].URL != "http://q" || q[0].ID != "qbittorrent" {
 		t.Fatal("client settings lost")
 	}
 
