@@ -2,7 +2,6 @@ import { Button, Spinner } from '@heroui/react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes } from 'react-router'
 import { api, AUTH_REQUIRED_EVENT, type AuthStatus } from './api'
-import Health from './pages/Health'
 import Dashboard from './pages/Dashboard'
 import logo from './assets/logo.png'
 import Login from './pages/Login'
@@ -14,7 +13,6 @@ const links = [
   { to: '/', label: 'Dashboard', end: true },
   { to: '/profiles', label: 'Profiles' },
   { to: '/log', label: 'Request log' },
-  { to: '/health', label: 'Health' },
   { to: '/settings', label: 'Settings' },
 ]
 
@@ -100,7 +98,7 @@ export default function App() {
           <Route path="/settings" element={<Settings onAuthChange={refresh} authRequired={status.required} />} />
           <Route path="/clients" element={<Navigate to="/settings" replace />} />
           <Route path="/log" element={<RequestLog />} />
-          <Route path="/health" element={<Health />} />
+          <Route path="/health" element={<Navigate to="/settings" replace />} />
           <Route path="*" element={<p className="text-muted">Page not found.</p>} />
         </Routes>
       </main>

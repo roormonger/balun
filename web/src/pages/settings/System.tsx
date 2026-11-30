@@ -4,6 +4,7 @@ import { api, errMsg, type AuthStatus, type LogSettingsView, type SecretKeyStatu
 import { Num } from '../../components/Form'
 import { usePoll } from '../../usePoll'
 import { ErrorAlert } from '../Dashboard'
+import { Health } from './Health'
 import { Heading, Mono, useRevealed } from './shared'
 
 export function SecurityCard({ onAuthChange }: { onAuthChange: () => void }) {
@@ -247,12 +248,15 @@ function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSett
   )
 }
 
-// Logs and the GUI's own security.
+// Logs and the GUI's own security, then the health of the setup across the full width.
 export function System({ onAuthChange }: { onAuthChange: () => void }) {
   return (
-    <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
-      <LogsCard />
-      <SecurityCard onAuthChange={onAuthChange} />
+    <div className="flex flex-col gap-4">
+      <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
+        <LogsCard />
+        <SecurityCard onAuthChange={onAuthChange} />
+      </div>
+      <Health />
     </div>
   )
 }

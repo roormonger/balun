@@ -95,7 +95,7 @@ redeploy (pull) after a new build to update.
 The image ships a static ffmpeg/ffprobe (BtbN build) with NVENC/NVDEC. The NVIDIA driver
 libraries come from the host through the NVIDIA container toolkit, so the container needs
 GPU access (the `deploy.resources.reservations.devices` block in `docker-compose.yml`, or
-`--gpus all` with `docker run`). The Health page checks the ffmpeg build and has a
+`--gpus all` with `docker run`). Health, at the bottom of Settings → System, checks the ffmpeg build and has a
 "Test the GPU" button that encodes 8-bit and 10-bit clips with NVENC and decodes one with
 NVDEC. Outside Docker, set `FFMPEG_PATH` / `FFPROBE_PATH` if the programs are not on PATH.
 
@@ -147,7 +147,7 @@ By default the container runs as root, so it can read and write anywhere it is g
       - UMASK=022   # optional: 022 makes files 644, 002 makes them group-writable
 ```
 
-At start the app hands its data folder (`/data`) to that user, then runs as that user, ffmpeg included. It never changes the ownership of your media, download, output or working folders: those must already allow that user to write (the output and working folders) or read (downloads). The Health page shows which user the app runs as, and a "cannot write here" message in the folder checks says so too. If only one of `PUID` or `PGID` is set, the other takes the same number. Both are ignored if the container was not started as root (for example with a `user:` setting); the data folder must then already be writable by that user.
+At start the app hands its data folder (`/data`) to that user, then runs as that user, ffmpeg included. It never changes the ownership of your media, download, output or working folders: those must already allow that user to write (the output and working folders) or read (downloads). Health (Settings → System) shows which user the app runs as, and a "cannot write here" message in the folder checks says so too. If only one of `PUID` or `PGID` is set, the other takes the same number. Both are ignored if the container was not started as root (for example with a `user:` setting); the data folder must then already be writable by that user.
 
 **Rootless Docker (or rootless Podman):** leave `PUID` and `PGID` unset. In a rootless setup the container's root is already your own user on the host, so files created by the app belong to you, and your existing media folders appear to the container as owned by root, which it can use. Setting `PUID=1000` there would run the app as a *different*, mapped user (a sub-id on the host), and files it creates would no longer belong to you.
 
