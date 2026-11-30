@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -412,6 +413,7 @@ func LoadWithSecrets(st *store.Store, box *secrets.Box) (*Service, error) {
 		if err := s.migrate(); err != nil {
 			return nil, err
 		}
+		s.applyEnv()
 		return s, s.saveIfNeeded()
 	}
 	if err := s.saveIfNeeded(); err != nil {
@@ -427,7 +429,45 @@ func LoadWithSecrets(st *store.Store, box *secrets.Box) (*Service, error) {
 	if _, err := st.GetJSON(engineSection, &s.engine); err != nil {
 		return nil, err
 	}
+	if err := s.upgradeProfileSettings(); err != nil {
+		return nil, err
+	}
+	s.applyEnv()
 	return s, nil
+}
+
+// applyEnv takes the settings that come from the environment, not from the GUI.
+func (s *Service) applyEnv() {
+	if v := strings.TrimSpace(os.Getenv("WORK_DIR")); v != "" {
+		s.engine.WorkDir = v
+	}
+}
+
+// upgradeProfileSettings gives profiles saved before they had a type and a failure policy what
+// the shared settings said then: automatic when automatic processing was on, and the shared policy.
+func (s *Service) upgradeProfileSettings() error {
+	changed := false
+	for i := range s.profiles {
+		p := &s.profiles[i]
+		if p.Mode == "" {
+			p.Mode = ModeManual
+			if s.engine.AutoProcess && (p.Category != "" || p.SabCategory != "") {
+				p.Mode = ModeAuto
+			}
+			changed = true
+		}
+		if p.OnFailure == "" {
+			p.OnFailure = "fail_open"
+			if s.engine.Queue.FailurePolicy == "fail_closed" {
+				p.OnFailure = "fail_closed"
+			}
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.st.SetJSON(profilesSection, s.profiles)
 }
 
 // unsealCredentials decrypts what was saved, and encrypts anything still in plain text.

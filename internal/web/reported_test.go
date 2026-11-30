@@ -10,7 +10,10 @@ func TestJobsShowTheReportedProgress(t *testing.T) {
 	srv, cfg, fake := setup(t)
 	api := srv.URL + "/api"
 	call(t, "PUT", api+"/clients/qbit/new", map[string]string{"url": fake.URL, "username": "admin", "password": "secret"})
-	if _, err := cfg.SaveProfile(newProfile("Movies", "holyarrs", "/out")); err != nil {
+	off := newProfile("Movies", "holyarrs", "/out")
+	off.Disabled = true // off until the test turns it on
+	saved, err := cfg.SaveProfile(off)
+	if err != nil {
 		t.Fatal(err)
 	}
 	first := func() map[string]any {
@@ -23,15 +26,13 @@ func TestJobsShowTheReportedProgress(t *testing.T) {
 		return jobs[0].(map[string]any)
 	}
 
-	// switched off: the apps get the real one
-	if j := first(); j["progress"] != 0.5 || j["reported"] != nil || j["reportedState"] != "passthrough" {
-		t.Fatalf("off: %v", j)
+	// switched off: the profile follows nothing, so its category's downloads are not listed
+	if _, out := call(t, "GET", api+"/jobs", nil); len(out["jobs"].([]any)) != 0 {
+		t.Fatalf("off: %v", out["_raw"])
 	}
 
 	// switched on: the real download fills the first 90% of the bar
-	e := cfg.Engine()
-	e.AutoProcess = true
-	if err := cfg.SetEngine(e); err != nil {
+	if _, err := cfg.SetProfileEnabled(saved.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	j := first()

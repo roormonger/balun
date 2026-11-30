@@ -58,11 +58,8 @@ func TestReportedProgressIncludesTheTranscode(t *testing.T) {
 		s.Emulated = config.EmulatedQbit{Username: "arr", Password: "pw"}
 	})
 	p := config.DefaultProfile()
-	p.Name, p.Category = "TV", "tv"
-	cfg.SaveProfile(p)
-	e := cfg.Engine()
-	e.AutoProcess = true
-	cfg.SetEngine(e)
+	p.Name, p.Category, p.Mode = "TV", "tv", config.ModeAuto
+	saved, _ := cfg.SaveProfile(p)
 	st.MarkHandled("qbit", "qbittorrent", "done")
 
 	door := front.New(cfg, backend.NewProvider(cfg), st)
@@ -115,8 +112,7 @@ func TestReportedProgressIncludesTheTranscode(t *testing.T) {
 	}
 
 	// switched off: everything is the real client's
-	e.AutoProcess = false
-	cfg.SetEngine(e)
+	cfg.SetProfileEnabled(saved.ID, false)
 	if d := get()["dl"]; !near(d["progress"], 0.5) {
 		t.Fatalf("switched off: %v", d)
 	}
@@ -168,12 +164,9 @@ func TestFinishedTranscodeIsReportedWithItsFilesAndRemovalKeepsTheOriginal(t *te
 		s.Emulated = config.EmulatedQbit{Username: "arr", Password: "pw"}
 	})
 	p := config.DefaultProfile()
-	p.Name, p.Category = "TV", "tv"
+	p.Name, p.Category, p.Mode = "TV", "tv", config.ModeAuto
 	p.Paths.OutputDir, p.Paths.ReportedOutputDir = filepath.ToSlash(dir), "/data/transcoded"
 	cfg.SaveProfile(p)
-	e := cfg.Engine()
-	e.AutoProcess = true
-	cfg.SetEngine(e)
 	st.MarkHandled("qbit", "qbittorrent", "plain")
 
 	door := front.New(cfg, backend.NewProvider(cfg), st)

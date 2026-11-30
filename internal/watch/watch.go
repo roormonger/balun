@@ -79,12 +79,9 @@ func profilesBy(profiles []config.Profile, sab bool) map[string]config.Profile {
 	return out
 }
 
-// Poll looks once at every download client. It does nothing unless automatic processing is on.
+// Poll looks once at every download client, for the categories of the automatic profiles that are on.
 func (w *Watcher) Poll(ctx context.Context) {
-	if !w.cfg.Engine().AutoProcess {
-		return
-	}
-	profiles := w.cfg.Profiles()
+	profiles := w.cfg.ActiveProfiles()
 	settings := w.cfg.Get()
 
 	qp := profilesBy(profiles, false)

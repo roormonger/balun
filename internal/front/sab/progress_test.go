@@ -54,12 +54,8 @@ func TestReportedProgressIncludesTheTranscode(t *testing.T) {
 		s.EmulatedSab = config.EmulatedSab{APIKey: holyKey}
 	})
 	p := config.DefaultProfile()
-	p.Name, p.SabCategory = "TV", "tv-usenet"
+	p.Name, p.SabCategory, p.Mode, p.OnFailure = "TV", "tv-usenet", config.ModeAuto, "fail_closed"
 	cfg.SaveProfile(p)
-	e := cfg.Engine()
-	e.AutoProcess = true
-	e.Queue.FailurePolicy = "fail_closed"
-	cfg.SetEngine(e)
 
 	door := front.New(cfg, backend.NewProvider(cfg), st)
 	door.SetReporter(report.New(cfg, st, jobs{
@@ -155,12 +151,9 @@ func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalKeepsTheOriginal(t *t
 		s.EmulatedSab = config.EmulatedSab{APIKey: holyKey}
 	})
 	p := config.DefaultProfile()
-	p.Name, p.SabCategory = "TV", "tv-usenet"
+	p.Name, p.SabCategory, p.Mode = "TV", "tv-usenet", config.ModeAuto
 	p.Paths.OutputDir, p.Paths.ReportedOutputDir = "/transcoded", "/data/transcoded"
 	cfg.SaveProfile(p)
-	e := cfg.Engine()
-	e.AutoProcess = true
-	cfg.SetEngine(e)
 	st.MarkHandled("sab", "sab", "plain")
 	st.Hide("sab", "sab", "gone")
 

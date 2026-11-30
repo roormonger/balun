@@ -30,13 +30,8 @@ func setup(t *testing.T, jobs fakeJobs) (*report.Reporter, *store.Store, *config
 		t.Fatal(err)
 	}
 	p := config.DefaultProfile()
-	p.Name, p.Category, p.SabCategory = "TV", "tv", "tv-usenet"
+	p.Name, p.Category, p.SabCategory, p.Mode = "TV", "tv", "tv-usenet", config.ModeAuto // the default share is 90%
 	if _, err := cfg.SaveProfile(p); err != nil {
-		t.Fatal(err)
-	}
-	e := cfg.Engine()
-	e.AutoProcess = true // the default share is 90%
-	if err := cfg.SetEngine(e); err != nil {
 		t.Fatal(err)
 	}
 	return report.New(cfg, st, jobs), st, cfg
@@ -87,15 +82,17 @@ func TestTheTranscodeFillsTheRestAndCompletionWaitsForIt(t *testing.T) {
 	}
 }
 
-func TestFailureIsHeldOnlyWhenTheEngineSaysSo(t *testing.T) {
+func TestFailureIsHeldOnlyWhenTheProfileSaysSo(t *testing.T) {
 	jobs := fakeJobs{"a": {Known: true, Failed: true, Progress: 1}}
 	r, _, cfg := setup(t, jobs)
 	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Pass {
 		t.Fatalf("fail open imports the original: %+v", d)
 	}
-	e := cfg.Engine()
-	e.Queue.FailurePolicy = "fail_closed"
-	cfg.SetEngine(e)
+	p := cfg.Profiles()[0]
+	p.OnFailure = "fail_closed"
+	if _, err := cfg.SaveProfile(p); err != nil {
+		t.Fatal(err)
+	}
 	if d := r.Decide("qbit", "q", "a", "tv", 1, true); d.Mode != report.Failed {
 		t.Fatalf("fail closed: %+v", d)
 	}
@@ -112,9 +109,9 @@ func TestNothingChangesForOtherCategoriesOrWhenSwitchedOff(t *testing.T) {
 	if d := r.Decide("sab", "s", "x", "tv-usenet", 0.5, false); d.Mode != report.Downloading {
 		t.Fatalf("the usenet category: %+v", d)
 	}
-	e := cfg.Engine()
-	e.AutoProcess = false
-	cfg.SetEngine(e)
+	if _, err := cfg.SetProfileEnabled(cfg.Profiles()[0].ID, false); err != nil {
+		t.Fatal(err)
+	}
 	if d := r.Decide("qbit", "q", "x", "tv", 0.5, false); d.Mode != report.Pass {
 		t.Fatalf("switched off: %+v", d)
 	}

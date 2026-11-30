@@ -216,6 +216,9 @@ func TestCrossOriginWriteRefused(t *testing.T) {
 func newProfile(name, category, out string) config.Profile {
 	p := config.DefaultProfile()
 	p.Name, p.Category, p.Paths.OutputDir = name, category, out
+	if category != "" {
+		p.Mode = config.ModeAuto
+	}
 	return p
 }
 
@@ -256,9 +259,19 @@ func TestProfilesAPI(t *testing.T) {
 		t.Fatalf("not saved/normalised: %+v", saved)
 	}
 
-	// one category, one profile
-	if code, out = call(t, "POST", api+"/profiles", newProfile("Again", "holyarrs", "/o/x")); code != 400 || !strings.Contains(out["error"].(string), "Movies") {
+	// one category, one profile that is on: the second is saved off, says why, and cannot be turned on
+	if code, out = call(t, "POST", api+"/profiles", newProfile("Again", "holyarrs", "/o/x")); code != 200 {
 		t.Fatalf("duplicate category: %d %v", code, out["error"])
+	}
+	again := cfg.Profiles()[len(cfg.Profiles())-1]
+	if !again.Disabled || !strings.Contains(out["_raw"].(string), "already watches the torrent category") {
+		t.Fatalf("a conflicting profile must be off and say why: %v", out["_raw"])
+	}
+	if code, out = call(t, "PUT", api+"/profiles/"+again.ID+"/enabled", map[string]bool{"enabled": true}); code != 400 || !strings.Contains(out["error"].(string), "Movies") {
+		t.Fatalf("turning it on: %d %v", code, out["error"])
+	}
+	if code, _ = call(t, "DELETE", api+"/profiles/"+again.ID, nil); code != 200 {
+		t.Fatal("remove the extra profile")
 	}
 
 	// edit
@@ -379,7 +392,7 @@ func TestSabSetupProfilesJobsAndHealth(t *testing.T) {
 	}
 	mk := func(name, cat string) config.Profile {
 		p := newProfile(name, "", "/o/"+name)
-		p.SabCategory = cat
+		p.SabCategory, p.Mode = cat, config.ModeAuto
 		return p
 	}
 	code, out = call(t, "POST", api+"/profiles", mk("Nope", "typo"))
@@ -389,8 +402,9 @@ func TestSabSetupProfilesJobsAndHealth(t *testing.T) {
 	if code, out = call(t, "POST", api+"/profiles", mk("Usenet", "tv")); code != 200 {
 		t.Fatalf("add usenet profile: %d %v", code, out["error"])
 	}
-	if code, _ = call(t, "POST", api+"/profiles", newProfile("None", "", "/o/none")); code != 400 {
-		t.Fatalf("a profile without any category: %d", code)
+	// a copy or an import has no category yet: it is saved, and does nothing until one is chosen
+	if code, out = call(t, "POST", api+"/profiles", newProfile("None", "", "/o/none")); code != 200 {
+		t.Fatalf("a profile without any category: %d %v", code, out["error"])
 	}
 	if _, out = call(t, "GET", api+"/clients", nil); out["setupDone"] != true {
 		t.Fatalf("setup is done with SABnzbd, its key and a profile: %v", out["_raw"])
@@ -431,7 +445,7 @@ func TestSabPathMappingAndCheck(t *testing.T) {
 	root := t.TempDir()
 	call(t, "PUT", api+"/clients/sab/new", map[string]string{"url": fsab.URL, "apiKey": testutil.SabKey})
 	p := newProfile("Usenet movies", "", filepath.ToSlash(filepath.Join(root, "out")))
-	p.SabCategory = "movies"
+	p.SabCategory, p.Mode = "movies", config.ModeAuto
 	eng := cfg.Engine()
 	eng.WorkDir = filepath.ToSlash(filepath.Join(root, "work"))
 	if err := cfg.SetEngine(eng); err != nil {

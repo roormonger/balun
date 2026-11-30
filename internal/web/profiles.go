@@ -25,6 +25,9 @@ type profilesView struct {
 	SabConnected       bool     `json:"sabConnected"`
 	SabCategories      []string `json:"sabCategories"`
 	SabCategoriesError string   `json:"sabCategoriesError,omitempty"`
+	// Problems says, for each profile that has any, what keeps it from being on: what is missing from
+	// it, and the profiles that are on and watch the same category.
+	Problems map[string][]string `json:"problems"`
 }
 
 func (s *Server) buildProfiles(r *http.Request) profilesView {
@@ -37,6 +40,12 @@ func (s *Server) buildProfiles(r *http.Request) profilesView {
 		Available:      append([]string{}, s.tools.Capabilities().Encoders...),
 		Categories:     []string{},
 		SabCategories:  []string{},
+		Problems:       map[string][]string{},
+	}
+	for _, p := range v.Profiles {
+		if probs := s.cfg.ProfileProblems(p); len(probs) > 0 {
+			v.Problems[p.ID] = probs
+		}
 	}
 	c, cancel := ctx(r)
 	defer cancel()
@@ -116,13 +125,16 @@ func (s *Server) storeProfile(w http.ResponseWriter, r *http.Request, p, old con
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if probe.Category != "" && probe.Category != old.Category {
+	// A profile that watches categories has them checked against the clients when it becomes automatic
+	// too, not only when a category changes.
+	becomesAuto := probe.Mode == config.ModeAuto && old.Mode != config.ModeAuto
+	if probe.Category != "" && (probe.Category != old.Category || becomesAuto) {
 		if err := s.categoryExists(r, probe.Category); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
-	if probe.SabCategory != "" && probe.SabCategory != old.SabCategory {
+	if probe.SabCategory != "" && (probe.SabCategory != old.SabCategory || becomesAuto) {
 		if err := s.sabCategoryExists(r, probe.SabCategory); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -139,6 +151,62 @@ func (s *Server) storeProfile(w http.ResponseWriter, r *http.Request, p, old con
 	writeJSON(w, http.StatusOK, s.buildProfiles(r))
 }
 
+// setProfileEnabled turns a profile on or off. Turning one on checks everything that can be checked:
+// that it is complete, that no profile that is on watches the same category, that its categories
+// exist in the download clients, and that its output folder can be written to.
+func (s *Server) setProfileEnabled(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	id := r.PathValue("id")
+	p, ok := s.cfg.Profile(id)
+	if !ok {
+		writeErr(w, http.StatusNotFound, config.ErrNotFound.Error())
+		return
+	}
+	if f.Enabled && p.Disabled {
+		if probs := s.cfg.ProfileProblems(p); len(probs) > 0 {
+			writeErr(w, http.StatusBadRequest, (&config.NotReadyError{Name: p.Name, Problems: probs}).Error())
+			return
+		}
+		if p.Category != "" {
+			if err := s.categoryExists(r, p.Category); err != nil {
+				writeErr(w, http.StatusBadRequest, "“"+p.Name+"” cannot be turned on: "+err.Error())
+				return
+			}
+		}
+		if p.SabCategory != "" {
+			if err := s.sabCategoryExists(r, p.SabCategory); err != nil {
+				writeErr(w, http.StatusBadRequest, "“"+p.Name+"” cannot be turned on: "+err.Error())
+				return
+			}
+		}
+		if d := s.dirCheck(p.Paths.OutputDir, true); !d.Exists || !d.IsDir || !d.Writable {
+			msg := d.Error
+			if msg == "" {
+				msg = "it cannot be written to"
+			}
+			writeErr(w, http.StatusBadRequest, "“"+p.Name+"” cannot be turned on: the output folder "+p.Paths.OutputDir+" is not usable ("+msg+")")
+			return
+		}
+	}
+	if _, err := s.cfg.SetProfileEnabled(id, f.Enabled); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, config.ErrNotFound) {
+			status = http.StatusNotFound
+		} else if !errors.As(err, new(*config.NotReadyError)) {
+			status = http.StatusInternalServerError
+		}
+		writeErr(w, status, err.Error())
+		return
+	}
+	s.manual.Kick()
+	writeJSON(w, http.StatusOK, s.buildProfiles(r))
+}
+
 func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.DeleteProfile(r.PathValue("id")); err != nil {
 		status := http.StatusInternalServerError
@@ -151,11 +219,55 @@ func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildProfiles(r))
 }
 
+// queueLimit is how many jobs run at once.
+func (s *Server) getQueue(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]int{"limit": s.cfg.Engine().Queue.Concurrency})
+}
+
+func (s *Server) putQueue(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Limit int `json:"limit"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	e := s.cfg.Engine()
+	e.Queue.Concurrency = f.Limit
+	if err := s.cfg.SetEngine(e); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.manual.Kick() // a raised limit lets waiting jobs start now
+	s.getQueue(w, r)
+}
+
+// The share of the progress bar the real download fills, as the connected apps see it.
+func (s *Server) getProgress(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]float64{"downloadShare": s.cfg.Engine().Progress.DownloadShare})
+}
+
+func (s *Server) putProgress(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		DownloadShare float64 `json:"downloadShare"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	e := s.cfg.Engine()
+	e.Progress.DownloadShare = f.DownloadShare
+	if err := s.cfg.SetEngine(e); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.getProgress(w, r)
+}
+
 func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
 	var e config.Engine
 	if !readJSON(w, r, &e) {
 		return
 	}
+	e.WorkDir = s.cfg.Engine().WorkDir // the working folder is set by WORK_DIR, not from the GUI
 	if err := s.cfg.SetEngine(e); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -199,7 +311,7 @@ func (s *Server) createCategory(w http.ResponseWriter, r *http.Request) {
 // profileHealth adds one health row per profile with a torrent category, checking the category
 // still exists in at least one of the qBittorrents.
 func (s *Server) profileHealth(l categoryList, add func(ok bool, name, detail string)) {
-	for _, p := range s.cfg.Profiles() {
+	for _, p := range s.cfg.ActiveProfiles() {
 		if p.Category == "" {
 			continue
 		}
@@ -213,7 +325,7 @@ func (s *Server) profileHealth(l categoryList, add func(ok bool, name, detail st
 
 // sabProfileHealth is profileHealth for the usenet category of each profile.
 func (s *Server) sabProfileHealth(l categoryList, add func(ok bool, name, detail string)) {
-	for _, p := range s.cfg.Profiles() {
+	for _, p := range s.cfg.ActiveProfiles() {
 		if p.SabCategory == "" {
 			continue
 		}

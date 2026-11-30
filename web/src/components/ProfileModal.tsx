@@ -75,7 +75,7 @@ function CategoryPick({
           </Select.Trigger>
           <Description>{hint}</Description>
           <Select.Popover>
-            <ListBox disabledKeys={[...usedBy.keys()]}>
+            <ListBox>
               <ListBox.Item id={NONE} textValue="None">
                 None
                 <ListBox.ItemIndicator />
@@ -83,7 +83,7 @@ function CategoryPick({
               {options.map((c) => (
                 <ListBox.Item key={c} id={c} textValue={c}>
                   {c}
-                  {usedBy.has(c) && <span className="text-muted"> (used by {usedBy.get(c)})</span>}
+                  {usedBy.has(c) && <span className="text-warning"> (also watched by {usedBy.get(c)}: this profile stays off)</span>}
                   {value === c && !known && <span className="text-danger"> (no longer there)</span>}
                   <ListBox.ItemIndicator />
                 </ListBox.Item>
@@ -137,8 +137,8 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
 
   const current = (): Profile => ({ ...p, files: { extensions: list(exts) }, languages: { ...p.languages, keep: list(langs) } })
 
-  // Categories already taken by another profile cannot be chosen again.
-  const others = view.profiles.filter((o) => o.id !== initial.id)
+  // A category another profile that is on already watches can be chosen, but this profile then stays off.
+  const others = view.profiles.filter((o) => o.id !== initial.id && !o.disabled && o.mode === 'auto')
   const usedBy = new Map(others.filter((o) => o.category).map((o) => [o.category, o.name]))
   const sabUsedBy = new Map(others.filter((o) => o.sabCategory).map((o) => [o.sabCategory, o.name]))
 
@@ -148,7 +148,10 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
       const body = current()
       const v = isNew ? await api<ProfilesView>('POST', '/profiles', body) : await api<ProfilesView>('PUT', `/profiles/${initial.id}`, body)
       onView(v)
-      toast.success(`Profile “${body.name.trim()}” saved.`)
+      const saved = v.profiles.find((o) => (isNew ? o.name === body.name.trim() : o.id === initial.id))
+      const why = saved ? v.problems[saved.id]?.[0] : undefined
+      if (saved && saved.disabled && !body.disabled && why) toast.warning(`Profile “${body.name.trim()}” saved, but it is off: ${why}`)
+      else toast.success(`Profile “${body.name.trim()}” saved.`)
       onClose()
     } catch (e) {
       toast.danger(errMsg(e))
@@ -175,7 +178,7 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
 
   function resetToDefaults() {
     const d = structuredClone(view.defaultProfile)
-    setP((c) => ({ ...d, id: c.id, name: c.name, category: c.category, paths: c.paths }))
+    setP((c) => ({ ...d, id: c.id, name: c.name, category: c.category, sabCategory: c.sabCategory, mode: c.mode, disabled: c.disabled, paths: c.paths }))
     setExts(d.files.extensions.join(', '))
     setLangs(d.languages.keep.join(', '))
   }
@@ -185,7 +188,10 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
       <Modal.CloseTrigger />
       <Modal.Header className="pb-0">
         <Modal.Heading>{isNew ? 'New profile' : `Edit profile: ${initial.name}`}</Modal.Heading>
-        <p className="mt-1 text-sm text-muted">A job gets the settings of the profile whose category it was downloaded with. Other downloads are left alone.</p>
+        <p className="mt-1 text-sm text-muted">
+          An automatic profile transcodes the downloads in its categories as they finish. A manual one is only used for jobs you start yourself: try it
+          out that way, then switch it to automatic and pick a category.
+        </p>
       </Modal.Header>
       <Modal.Body className="flex flex-col gap-4 px-6 py-4">
         <Box title="Profile">
@@ -194,6 +200,15 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
             <Label>Name</Label>
             <Input variant="secondary" placeholder="Movies" />
           </TextField>
+          <div className="flex flex-col justify-end">
+            <Toggle
+              label="Automatic processing"
+              description={p.mode === 'auto' ? 'Needs a torrent or usenet category, or both.' : 'Off: only jobs you start by hand use this profile.'}
+              on={p.mode === 'auto'}
+              onChange={(v) => edit((c) => (c.mode = v ? 'auto' : 'manual'))}
+            />
+          </div>
+          {p.mode === 'auto' && (
           <div className="flex flex-col gap-2">
             <CategoryPick
               label="Torrent category (qBittorrent)"
@@ -215,15 +230,18 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
               </div>
             )}
           </div>
+          )}
+          {p.mode === 'auto' && (
           <CategoryPick
             label="Usenet category (SABnzbd)"
-            hint="Create it in SABnzbd first. A profile needs a torrent or usenet category, or both."
+            hint="Create it in SABnzbd first. An automatic profile needs a torrent or usenet category, or both."
             value={p.sabCategory}
             categories={view.sabCategories}
             usedBy={sabUsedBy}
             error={view.sabCategoriesError}
             onChange={(v) => edit((c) => (c.sabCategory = v))}
           />
+          )}
         </div>
         </Box>
 
@@ -543,6 +561,17 @@ function Form({ view, onView, onClose, initial, isNew }: { view: ProfilesView; o
                   { id: 'original', label: 'Use the original file instead' },
                 ]}
                 onChange={(v) => edit((c) => (c.verify.ifLarger = v))}
+              />
+              <Pick
+                className="w-full"
+                label="If a transcode fails"
+                hint="For automatic processing: what Sonarr and Radarr get when a download cannot be transcoded."
+                value={p.onFailure}
+                options={[
+                  { id: 'fail_open', label: 'Import the original file anyway (recommended)' },
+                  { id: 'fail_closed', label: 'Hold the download and show an error' },
+                ]}
+                onChange={(v) => edit((c) => (c.onFailure = v as Profile['onFailure']))}
               />
               {p.verify.ifLarger === 'keep' && (
                 <Num

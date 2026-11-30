@@ -248,13 +248,61 @@ function LogsForm({ view, onView }: { view: LogSettingsView; onView: (v: LogSett
   )
 }
 
-// Logs and the GUI's own security, then the health of the setup across the full width.
+// What Sonarr and Radarr see in the progress bar of a download that is being transcoded.
+function ProgressCard() {
+  const { data, setData } = usePoll<{ downloadShare: number }>('/progress')
+  const [pct, setPct] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  if (!data) return <Spinner />
+  const saved = Math.round(data.downloadShare * 100)
+  const value = pct ?? saved
+
+  async function save() {
+    setBusy(true)
+    try {
+      setData(await api<{ downloadShare: number }>('PUT', '/progress', { downloadShare: value / 100 }))
+      setPct(null)
+      toast.success('Progress bar split saved.')
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <Card.Header>
+        <Card.Title>Progress bar</Card.Title>
+        <Card.Description>How Sonarr and Radarr see a download that is being transcoded: the real download fills the first part, the transcode the rest.</Card.Description>
+      </Card.Header>
+      <Card.Content className="flex flex-col gap-4">
+        <Num
+          label="Share for the real download (%)"
+          hint="50 to 98. At 90, the download fills the bar to 90% and the encode fills the last 10%."
+          min={50}
+          max={98}
+          value={value}
+          onChange={setPct}
+        />
+        <div>
+          <Button isPending={busy} isDisabled={value === saved} onPress={() => void save()}>
+            Save
+          </Button>
+        </div>
+      </Card.Content>
+    </Card>
+  )
+}
+
+// Logs, the GUI's own security and the progress bar, then the health of the setup across the full width.
 export function System({ onAuthChange }: { onAuthChange: () => void }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
         <LogsCard />
         <SecurityCard onAuthChange={onAuthChange} />
+        <ProgressCard />
       </div>
       <Health />
     </div>

@@ -79,7 +79,7 @@ func (d *Door) patchQueue(ctx context.Context, cl *backend.Client, raw []byte, c
 	// Finished downloads that are still being transcoded stay in the queue.
 	added := 0
 	seen := map[string]bool{}
-	for _, p := range d.cfg.Profiles() {
+	for _, p := range d.cfg.ActiveProfiles() {
 		cat := p.SabCategory
 		if cat == "" || seen[cat] {
 			continue

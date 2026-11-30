@@ -85,15 +85,15 @@ func New(cfg *config.Service, st *store.Store, jobs Jobs) *Reporter {
 }
 
 // On says whether anything is reported differently from the real client: only when automatic
-// processing is switched on.
-func (r *Reporter) On() bool { return r.cfg.Engine().AutoProcess }
+// profile is processing automatically.
+func (r *Reporter) On() bool { return len(r.cfg.ActiveProfiles()) > 0 }
 
 // Watches says whether a category belongs to a profile (for SABnzbd, its usenet category).
 func (r *Reporter) Watches(category string, sab bool) bool {
 	if category == "" {
 		return false
 	}
-	for _, p := range r.cfg.Profiles() {
+	for _, p := range r.cfg.ActiveProfiles() {
 		c := p.Category
 		if sab {
 			c = p.SabCategory
@@ -146,12 +146,27 @@ func (r *Reporter) Decide(kind, clientID, itemID, category string, realProgress 
 			p = 0.999
 		}
 		return Decision{Mode: Processing, Progress: r.monotonic(key, p)}
-	case it.Failed && eng.Queue.FailurePolicy == "fail_closed":
+	case it.Failed && r.failsClosed(category, kind == "sab"):
 		return Decision{Mode: Failed}
 	case it.Published:
 		return r.published(category, kind == "sab", it)
 	}
 	return Decision{Mode: Pass}
+}
+
+// failsClosed says whether the profile that watches this category holds a download whose transcode
+// failed (instead of letting the original be imported).
+func (r *Reporter) failsClosed(category string, sab bool) bool {
+	for _, p := range r.cfg.ActiveProfiles() {
+		c := p.Category
+		if sab {
+			c = p.SabCategory
+		}
+		if c == category {
+			return p.OnFailure == "fail_closed"
+		}
+	}
+	return false
 }
 
 // published says where the results are, in the connected app's view: the "as Sonarr or Radarr sees

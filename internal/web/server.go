@@ -104,6 +104,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/profiles", s.getProfiles)
 	mux.HandleFunc("POST /api/profiles", s.addProfile)
 	mux.HandleFunc("PUT /api/profiles/{id}", s.putProfile)
+	mux.HandleFunc("GET /api/queue", s.getQueue)
+	mux.HandleFunc("PUT /api/queue", s.putQueue)
+	mux.HandleFunc("GET /api/progress", s.getProgress)
+	mux.HandleFunc("PUT /api/progress", s.putProgress)
+	mux.HandleFunc("PUT /api/profiles/{id}/enabled", s.setProfileEnabled)
 	mux.HandleFunc("DELETE /api/profiles/{id}", s.deleteProfile)
 	mux.HandleFunc("PUT /api/engine", s.putEngine)
 	mux.HandleFunc("GET /api/logs/settings", s.getLogSettings)
@@ -250,8 +255,8 @@ func (s *Server) reported(j *job, done bool) {
 	}
 }
 
-// jobs lists only the downloads in a category that has a profile: those are the ones
-// this app will transcode. Everything else in the download clients is not our concern.
+// jobs lists only the downloads in a category that an automatic profile that is on watches: those
+// are the ones this app will transcode. Everything else in the download clients is not our concern.
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 	profiles := s.cfg.Profiles()
 	out := struct {
@@ -270,7 +275,7 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 	if !out.Configured {
 		errs = append(errs, backend.ErrNotConfigured.Error())
 	}
-	for _, p := range profiles {
+	for _, p := range s.cfg.ActiveProfiles() { // only automatic profiles that are on follow downloads
 		if p.Category != "" {
 			for _, nc := range qcls {
 				ts, err := nc.Client.TorrentsInCategory(c, p.Category)

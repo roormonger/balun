@@ -12,6 +12,12 @@ import (
 	"balun/internal/pathmap"
 )
 
+// What a profile does: it watches its categories (auto) or is used by hand (manual).
+const (
+	ModeAuto   = "auto"
+	ModeManual = "manual"
+)
+
 const (
 	profilesSection = "profiles"
 	engineSection   = "engine"
@@ -166,9 +172,20 @@ type Profile struct {
 	Name string `json:"name"`
 	// Category is the real qBittorrent category this profile applies to, and SabCategory
 	// the real SABnzbd one. Each is chosen from the client's own list in the GUI, never
-	// typed, and may be empty, but not both. No two profiles share a category.
+	// typed, and may be empty, but not both. Two profiles that are on cannot share a category.
 	Category    string `json:"category"`
 	SabCategory string `json:"sabCategory"`
+	// Mode is "auto" (the profile watches its categories and transcodes downloads as they finish; it
+	// needs at least one category) or "manual" (only jobs started by hand use it; categories are not
+	// used). A new profile is manual, so it can be tried before it is let loose.
+	Mode string `json:"mode"`
+	// OnFailure is what happens to a download whose transcode fails: "fail_open" imports the original
+	// file anyway, "fail_closed" holds it and shows the error.
+	OnFailure string `json:"onFailure"`
+	// Disabled turns the profile off: it watches nothing. (Off is the saved value, so profiles saved
+	// before the switch existed are on.) A profile can only be on when it is complete and shares no
+	// category with another that is on.
+	Disabled bool `json:"disabled"`
 
 	Paths struct {
 		// OutputDir holds this profile's finished transcodes (mounted into Sonarr or Radarr as well).
@@ -194,13 +211,16 @@ type Profile struct {
 // Queue limits how much work runs at once: one limit for every kind of job (encodes and
 // remuxes alike), shared by all profiles because there is one GPU.
 type Queue struct {
-	Concurrency   int    `json:"concurrency"`
-	FailurePolicy string `json:"failurePolicy"` // fail_open | fail_closed
+	Concurrency int `json:"concurrency"`
+	// FailurePolicy is how the failure policy was saved before it belonged to each profile; it is
+	// only read, to give profiles saved then their policy.
+	FailurePolicy string `json:"failurePolicy,omitempty"`
 }
 
 // Engine is the part of the policy shared by every profile.
 type Engine struct {
-	// WorkDir is scratch space while ffmpeg runs. It can be on a separate drive.
+	// WorkDir is scratch space while ffmpeg runs. It can be on a separate drive. It comes from the
+	// WORK_DIR environment variable (when set), not from the GUI.
 	WorkDir  string `json:"workDir"`
 	Progress struct {
 		// DownloadShare is the part of the progress bar (0..1) the real download fills;
@@ -208,15 +228,16 @@ type Engine struct {
 		DownloadShare float64 `json:"downloadShare"`
 	} `json:"progress"`
 	Queue Queue `json:"queue"`
-	// AutoProcess makes the app transcode a download as soon as it finishes in a profile's
-	// category. Off by default.
-	AutoProcess bool `json:"autoProcess"`
+	// AutoProcess is how automatic processing was switched on for every profile before each profile
+	// had its own type; it is only read, to give profiles saved then their type.
+	AutoProcess bool `json:"autoProcess,omitempty"`
 }
 
 // DefaultProfile returns the defaults decided in the design discussion. Name and
 // Category are left empty for the user to fill in.
 func DefaultProfile() Profile {
 	var p Profile
+	p.Mode, p.OnFailure = ModeManual, "fail_open"
 	p.Paths.OutputDir = "/transcoded"
 	p.Files.Extensions = []string{"mkv", "mp4", "m4v", "avi", "ts"}
 	p.Languages.Keep = []string{"eng", "und"}
@@ -238,7 +259,7 @@ func DefaultEngine() Engine {
 	var e Engine
 	e.WorkDir = "/transcoded/.work"
 	e.Progress.DownloadShare = 0.90
-	e.Queue = Queue{Concurrency: 2, FailurePolicy: "fail_open"}
+	e.Queue = Queue{Concurrency: 2}
 	return e
 }
 
@@ -283,6 +304,15 @@ func (p *Profile) Validate() error {
 	p.Paths.ReportedOutputDir = strings.TrimSpace(p.Paths.ReportedOutputDir)
 	p.Files.Extensions = cleanList(p.Files.Extensions, ".")
 	p.Languages.Keep = cleanList(p.Languages.Keep, "")
+	if p.Mode == "" {
+		p.Mode = ModeManual
+	}
+	if p.OnFailure == "" {
+		p.OnFailure = "fail_open"
+	}
+	if p.Mode == ModeManual { // a manual profile watches nothing, so categories mean nothing to it
+		p.Category, p.SabCategory = "", ""
+	}
 	if p.Subtitles.Mode == "" { // profiles saved before these settings existed
 		p.Subtitles.Mode = "keep"
 	}
@@ -304,8 +334,12 @@ func (p *Profile) Validate() error {
 		return errors.New("give the profile a name")
 	case len([]rune(p.Name)) > 60:
 		return errors.New("the profile name is too long (60 characters at most)")
-	case p.Category == "" && p.SabCategory == "":
-		return errors.New("choose the download category this profile applies to (torrent, usenet, or both)")
+	case !oneOf(p.Mode, ModeAuto, ModeManual):
+		return errors.New("the type must be automatic or manual")
+	case !oneOf(p.OnFailure, "fail_open", "fail_closed"):
+		return errors.New("what to do when a transcode fails must be 'fail_open' or 'fail_closed'")
+	case p.Mode == ModeAuto && p.Category == "" && p.SabCategory == "":
+		return errors.New("an automatic profile needs a download category (torrent, usenet, or both)")
 	case strings.ContainsAny(p.Category+p.SabCategory, "\r\n"):
 		return errors.New("that is not a valid category name")
 	case p.Paths.OutputDir == "":
@@ -474,8 +508,6 @@ func (e *Engine) Validate() error {
 		return errors.New("the download share of the progress bar must be between 50% and 98%")
 	case e.Queue.Concurrency < 1 || e.Queue.Concurrency > 8:
 		return errors.New("jobs at once must be between 1 and 8")
-	case !oneOf(e.Queue.FailurePolicy, "fail_open", "fail_closed"):
-		return errors.New("failure policy must be 'fail_open' or 'fail_closed'")
 	}
 	return nil
 }
@@ -527,7 +559,7 @@ func (s *Service) ProfileForCategory(category string) (Profile, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, p := range s.profiles {
-		if category != "" && p.Category == category {
+		if category != "" && p.Category == category && !p.Disabled && p.Mode == ModeAuto {
 			return cloneProfile(p), true
 		}
 	}
@@ -539,7 +571,7 @@ func (s *Service) ProfileForSabCategory(category string) (Profile, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, p := range s.profiles {
-		if category != "" && p.SabCategory == category {
+		if category != "" && p.SabCategory == category && !p.Disabled && p.Mode == ModeAuto {
 			return cloneProfile(p), true
 		}
 	}
@@ -574,12 +606,11 @@ func (s *Service) SaveProfile(p Profile) (Profile, error) {
 		if strings.EqualFold(o.Name, p.Name) {
 			return Profile{}, fmt.Errorf("another profile is already called “%s”", o.Name)
 		}
-		if p.Category != "" && o.Category == p.Category {
-			return Profile{}, fmt.Errorf("the category “%s” is already used by the profile “%s”", p.Category, o.Name)
-		}
-		if p.SabCategory != "" && o.SabCategory == p.SabCategory {
-			return Profile{}, fmt.Errorf("the usenet category “%s” is already used by the profile “%s”", p.SabCategory, o.Name)
-		}
+	}
+	// A profile is only on when it is complete and shares no category with another that is on;
+	// otherwise it is saved off, and says why on its card.
+	if !p.Disabled && (len(p.Incomplete()) > 0 || len(conflicts(p, s.profiles)) > 0) {
+		p.Disabled = true
 	}
 
 	next := append([]Profile(nil), s.profiles...)
@@ -695,7 +726,11 @@ func (s *Service) migrate() error {
 		s.engine.Queue = old.Queue
 	}
 	if cat := strings.TrimSpace(oldClients.Qbit.Category); cat != "" {
-		p := Profile{ID: newID(), Name: "Default", Category: cat, Files: old.Files, Languages: old.Languages, Video: old.Video, LegacyStereo: &old.Stereo, Verify: old.Verify}
+		// Automatic, but off: it keeps its category and starts only when the user turns it on.
+		p := Profile{ID: newID(), Name: "Default", Category: cat, Mode: ModeAuto, Disabled: true, OnFailure: "fail_open", Files: old.Files, Languages: old.Languages, Video: old.Video, LegacyStereo: &old.Stereo, Verify: old.Verify}
+		if old.Queue.FailurePolicy == "fail_closed" {
+			p.OnFailure = "fail_closed"
+		}
 		p.Paths.OutputDir, p.Paths.ReportedOutputDir = old.Paths.OutputDir, old.Paths.ReportedOutputDir
 		if p.Validate() == nil {
 			s.profiles = append(s.profiles, cloneProfile(p))

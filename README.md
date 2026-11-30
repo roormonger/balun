@@ -101,9 +101,9 @@ NVDEC. Outside Docker, set `FFMPEG_PATH` / `FFPROBE_PATH` if the programs are no
 
 ## Manual jobs
 
-The Dashboard shows totals (files processed, space saved, audio and subtitle tracks removed), the active jobs, the queue and the completed jobs. Its "Add manual jobs" button lets you pick files or folders, a profile and an output folder (or replace the originals) and the app transcodes them with the same pipeline as automated jobs. They share the "jobs at once" limit; automated jobs go first when a slot frees up. Handy for trying a profile on a real file.
+The Dashboard shows totals (files processed, space saved, audio and subtitle tracks removed), the active jobs, the queue and the completed jobs. Its "Add manual jobs" button lets you pick files or folders, a profile and an output folder (or replace the originals) and the app transcodes them with the same pipeline as automated jobs. They share the "Jobs at once" limit (the first card on the Dashboard, changed with its up and down chevrons); automated jobs go first when a slot frees up. Handy for trying a profile on a real file.
 
-On a development machine without an NVIDIA GPU, run with `ENCODER=software` to encode with libx265 instead (slow, but it exercises everything else). `HWDECODE=off` skips CUDA decoding.
+On a development machine without an NVIDIA GPU, run with `ENCODER=software` to encode with libx265 instead (slow, but it exercises everything else). `HWDECODE=off` skips CUDA decoding. The working folder (scratch space while ffmpeg runs) is set with the `WORK_DIR` environment variable (for the mount above, `WORK_DIR=/work`), not in the GUI; Settings > System > Health checks it.
 
 Each manual job keeps a processing log (probe result, plan, the exact ffmpeg command, progress, verification, publishing, errors): press **Log** on its row. A one-line outcome per job also goes to the container log (`docker logs`).
 
@@ -157,15 +157,15 @@ At start the app hands its data folder (`/data`) to that user, then runs as that
 
 ## Automatic processing
 
-Under Profiles > Shared settings, "Automatic processing" can be set to "On: transcode downloads as they finish". The app then checks every enabled qBittorrent and SABnzbd every few seconds. When a download in a profile's category has finished, one job is queued per video file in it, using that profile, and the result goes to the profile's output folder in a folder named after the download. These jobs show on the Dashboard as "Automatic" and go before manual ones in the queue.
+Each profile has a type. A **manual** profile (the default) is only used for jobs you start yourself, so you can try it out first; it uses no categories. An **automatic** profile needs a torrent or usenet category (or both), and when it is on the app checks every enabled qBittorrent and SABnzbd every few seconds. When a download in that category has finished, one job is queued per video file in it, using that profile, and the result goes to the profile's output folder in a folder named after the download. These jobs show on the Dashboard as "Automatic" and go before manual ones in the queue.
 
-- It is off by default. Turning it on does not touch what is already finished: the first time a category is watched, its finished downloads are marked as seen and skipped. Clearing finished jobs does not make a download run again.
+- A new profile is manual. Making a profile automatic (or turning an automatic one on) does not touch what is already finished: the first time a category is watched, its finished downloads are marked as seen and skipped. Clearing finished jobs does not make a download run again.
 - A client that sees its folders under another path than this app needs a folder mapping (Settings > Download clients), or the files will not be found; the problem is written to the container log.
-- While automatic processing is on, what Sonarr and Radarr are told about a download in a profile's category changes: the real download fills the first part of the bar (90% by default, "Progress bar split" in the shared settings) and the transcode fills the rest. A finished download whose transcode is not done is reported as still downloading, so the app does not import the original early. The reported progress never goes backwards, and stops at 99.9% until the transcode is finished. If a transcode fails, the original is reported as finished (or as failed, if the shared settings say to hold failed jobs). Downloads in other categories, and everything when the setting is off, are passed through unchanged.
+- For the categories of automatic profiles that are on, what Sonarr and Radarr are told about a download in a profile's category changes: the real download fills the first part of the bar (90% by default; "Progress bar" under Settings > System) and the transcode fills the rest. A finished download whose transcode is not done is reported as still downloading, so the app does not import the original early. The reported progress never goes backwards, and stops at 99.9% until the transcode is finished. If a transcode fails, the original is reported as finished (or as failed, if the profile's "If a transcode fails" says to hold the download). Downloads in other categories, and everything when no profile is automatic and on, are passed through unchanged.
 - When every file of a download has its result, Sonarr and Radarr are told the download is complete and that its files are the results: the save path is the profile's output folder ("as Sonarr or Radarr sees it" if that is set), the download's folder is inside it, and the state is `stoppedUP` (`pausedUP` on qBittorrent older than 5); for SABnzbd the history entry's storage folder is the result folder. Put the output folder on the same mount as the library, at the same path in both apps, so the import is a hardlink and not a copy. Only the transcoded video files are in the result folder; other files in the download (subtitles, .nfo) are not copied yet.
 - If one file of a download has no result (the transcode failed, it was skipped, or it was cancelled), the original is reported as finished and the apps import the original.
 - When Sonarr or Radarr removes a download it imported, the results are deleted and the real download is left alone, so the original keeps seeding; the removed download is not listed again. Removing a download this app made no results for goes to the real client as usual.
-- The Dashboard's Downloads list shows the real progress next to what Sonarr and Radarr are told (and why: downloading, waiting for or running the transcode, complete, held, or removed by the app). With the setting off, the reported column says the real progress is passed through.
+- The Dashboard's Downloads list shows the real progress next to what Sonarr and Radarr are told (and why: downloading, waiting for or running the transcode, complete, held, or removed by the app). For a download no automatic profile watches, the reported column says the real progress is passed through.
 
 ## Subtitle files next to the video
 
@@ -182,3 +182,21 @@ When originals are replaced, kept subtitle files are moved with the new file so 
 - The Queue on the Dashboard lists the downloads still coming in (with the progress Sonarr and Radarr are told) and the jobs waiting for a free slot. A download that has finished is no longer listed: the transcode takes over in Active jobs, and once it is done and imported (the app removes it) it is gone for good. The Completed jobs list is the record.
 - Under a running job's progress bar, one line says what it is doing: reading the file, encoding video and audio, checking the result, saving the result.
 - A profile's "If the result is not smaller than the original" decides what happens when a transcode saves less than 2% or is larger: **Treat it as a failed job** (the default; the original is imported when failures are let through), **Use the original file instead** (the job is skipped with a note and nothing is published), or **Keep the result**, up to a limit: with a limit above 0, a result more than that many percent larger than the original is dropped and the original is used (0 keeps it however large). Keeping larger results suits a library that should all be one codec.
+
+## Copying, exporting and importing profiles
+
+Each profile card has **Copy** and **Export**, and the Profiles page has an **Import** button next to Add profile.
+
+- **Copy** saves the profile as a new one named "Movies (2)", "Movies (3)" and so on (the first name nobody has). Its categories are left empty: each category belongs to one profile, so you pick the copy's afterwards.
+- **Export** saves the profile as `<name>.balun-profile.json`, without its categories (they belong to your setup). Share the file as it is.
+- **Import** reads such a file and saves it as a new profile, also without categories. A name that is taken gets a number. Settings missing from the file (an older export) take their defaults, and anything Balun does not know is ignored. Check its output folder.
+
+### Turning profiles on and off
+
+Every profile card has a switch. A profile that is off watches nothing: its downloads are left alone (manual jobs can still use it). A profile can only be turned on when:
+
+- it is complete: a name, a video encoder, audio settings, an output folder, file extensions, languages, and a torrent or usenet category (or both);
+- no other profile that is on watches the same torrent category or the same usenet category. The first one to be on wins; the newer one stays off, and its card names the profile it clashes with, until one of them is changed or turned off;
+- its categories exist in the download clients, and its output folder exists (it is created if it can be) and can be written to. These are checked when you flip the switch.
+
+A profile that does not pass is saved off. A flashing yellow dot on its card means it is not complete or clashes (the reasons are listed on the card, and the switch is locked until they are sorted out); a flashing red dot means a category it uses is missing in a download client. Copies and imports start off, since they have no categories.

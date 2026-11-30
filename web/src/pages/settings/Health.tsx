@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Button, Card, Chip, Spinner } from '@heroui/react'
-import { api, errMsg, type GpuReport, type HealthItem } from '../../api'
+import { Button, Card, Chip, Spinner, toast } from '@heroui/react'
+import { api, errMsg, type GpuReport, type HealthItem, type PathsReport } from '../../api'
+import { FoldersResult } from '../../components/PathChecks'
 import { usePoll } from '../../usePoll'
 import { ErrorAlert } from '../Dashboard'
 
@@ -23,6 +24,21 @@ export function Health() {
     }
   }
 
+  const [report, setReport] = useState<PathsReport | null>(null)
+  const [checking, setChecking] = useState(false)
+
+  async function checkFolders(create: boolean) {
+    setChecking(true)
+    try {
+      setReport(await api<PathsReport>('POST', '/paths/check', { create }))
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setChecking(false)
+    }
+  }
+  const foldersMissing = report && (!report.work.exists || report.profiles.some((p) => !p.output.exists))
+
   if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
 
   return (
@@ -41,6 +57,29 @@ export function Health() {
               <div className={i.ok ? 'text-muted' : 'text-danger'}>{i.detail}</div>
             </div>
           ))}
+        </Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
+          <Card.Title>Folders</Card.Title>
+          <Card.Description>
+            Checks the working folder (set with the WORK_DIR environment variable) and every profile's output folder: that they exist, can be written to, and whether
+            publishing is an instant rename or a copy.
+          </Card.Description>
+        </Card.Header>
+        <Card.Content className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" isPending={checking} onPress={() => void checkFolders(false)}>
+              Check folders
+            </Button>
+            {foldersMissing && (
+              <Button variant="secondary" isPending={checking} onPress={() => void checkFolders(true)}>
+                Create missing folders
+              </Button>
+            )}
+          </div>
+          {report && <FoldersResult report={report} />}
         </Card.Content>
       </Card>
 

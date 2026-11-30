@@ -163,6 +163,12 @@ export interface Profile {
   name: string
   category: string
   sabCategory: string
+  // auto: watches its categories and transcodes downloads as they finish (needs a category); manual: only jobs started by hand use it.
+  mode: 'auto' | 'manual'
+  // What happens to a download whose transcode fails: import the original anyway, or hold it.
+  onFailure: 'fail_open' | 'fail_closed'
+  // Off: the profile watches nothing. It can only be on when it is complete and no other profile that is on watches its category.
+  disabled: boolean
   paths: { outputDir: string; reportedOutputDir: string }
   files: { extensions: string[] }
   languages: { keep: string[]; keepAllIfNoMatch: boolean }
@@ -191,11 +197,11 @@ export interface Profile {
   verify: { fullDecode: string; ifLarger: string; largerLimit: number }
 }
 
+// The settings shared by every profile. The working folder comes from the WORK_DIR environment variable.
 export interface Engine {
   workDir: string
   progress: { downloadShare: number }
-  queue: { concurrency: number; failurePolicy: string }
-  autoProcess: boolean
+  queue: { concurrency: number }
 }
 
 export interface ProfilesView {
@@ -211,6 +217,8 @@ export interface ProfilesView {
   sabConnected: boolean
   sabCategories: string[]
   sabCategoriesError?: string
+  // What keeps each profile (by id) from being on: what is missing from it, and conflicts.
+  problems: Record<string, string[]>
 }
 
 export interface DirInfo {

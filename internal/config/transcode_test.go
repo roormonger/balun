@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +28,9 @@ func open(t *testing.T) (*config.Service, *store.Store, string) {
 func profile(name, category, out string) config.Profile {
 	p := config.DefaultProfile()
 	p.Name, p.Category, p.Paths.OutputDir = name, category, out
+	if category != "" {
+		p.Mode = config.ModeAuto
+	}
 	return p
 }
 
@@ -81,12 +85,10 @@ func TestProfileRules(t *testing.T) {
 	a, _ := cfg.SaveProfile(profile("Movies", "movies", "/transcoded/movies"))
 
 	cases := map[string]config.Profile{
-		"same name":     profile("movies", "other", "/o"),
-		"same category": profile("Other", "movies", "/o"),
-		"no name":       profile(" ", "c", "/o"),
-		"no category":   profile("N", "", "/o"),
-		"relative out":  profile("N", "c", "out"),
-		"output=work":   profile("N", "c", config.DefaultEngine().WorkDir),
+		"same name":    profile("movies", "other", "/o"),
+		"no name":      profile(" ", "c", "/o"),
+		"relative out": profile("N", "c", "out"),
+		"output=work":  profile("N", "c", config.DefaultEngine().WorkDir),
 	}
 	bad := profile("N", "c", "/o")
 	bad.Video.Quality = 99
@@ -212,25 +214,28 @@ func TestProfileCategoriesPerClient(t *testing.T) {
 
 	// a usenet-only profile is fine
 	u := profile("Usenet movies", "", "/o/u")
-	u.SabCategory = "movies-nzb"
+	u.SabCategory, u.Mode = "movies-nzb", config.ModeAuto
 	if _, err := cfg.SaveProfile(u); err != nil {
 		t.Fatalf("usenet-only profile: %v", err)
 	}
 	// both categories on one profile is fine too
 	b := profile("Shows", "tv", "/o/s")
-	b.SabCategory = "tv-nzb"
+	b.SabCategory, b.Mode = "tv-nzb", config.ModeAuto
 	if _, err := cfg.SaveProfile(b); err != nil {
 		t.Fatalf("both categories: %v", err)
 	}
-	// but neither is not
-	if _, err := cfg.SaveProfile(profile("None", "", "/o/n")); err == nil {
-		t.Fatal("a profile without any category was accepted")
+	// neither is allowed (a copy or an import has none yet), and an empty category never clashes
+	if _, err := cfg.SaveProfile(profile("None", "", "/o/n")); err != nil {
+		t.Fatalf("a profile without any category: %v", err)
+	}
+	if _, err := cfg.SaveProfile(profile("None 2", "", "/o/n2")); err != nil {
+		t.Fatalf("two profiles without a category: %v", err)
 	}
 	// the usenet category is unique too, and an empty one never counts as a clash
 	d := profile("Dup", "other", "/o/d")
-	d.SabCategory = "movies-nzb"
-	if _, err := cfg.SaveProfile(d); err == nil || !strings.Contains(err.Error(), "Usenet movies") {
-		t.Fatalf("duplicate usenet category: %v", err)
+	d.SabCategory, d.Mode = "movies-nzb", config.ModeAuto
+	if got, err := cfg.SaveProfile(d); err != nil || !got.Disabled {
+		t.Fatalf("a duplicate usenet category is saved, but off: %v %+v", err, got.Disabled)
 	}
 	e := profile("NoSab", "another", "/o/e") // empty SabCategory, like "Usenet movies" has an empty Category
 	if _, err := cfg.SaveProfile(e); err != nil {
@@ -273,5 +278,110 @@ func TestLogSettings(t *testing.T) {
 	cfg2, _ := config.Load(st2)
 	if l := cfg2.Logs(); l.MaxItems != 100 || l.MaxAgeDays != 30 {
 		t.Fatalf("not persisted: %+v", l)
+	}
+}
+
+func TestProfileEnabledNeedsCompleteAndNoConflict(t *testing.T) {
+	cfg, _, _ := open(t)
+	a, err := cfg.SaveProfile(profile("A", "movies", "/o/a"))
+	if err != nil || a.Disabled {
+		t.Fatalf("a complete profile is saved on: %v %+v", err, a.Disabled)
+	}
+	// the same category in a second profile: saved, but off, and it says why
+	b, err := cfg.SaveProfile(profile("B", "movies", "/o/b"))
+	if err != nil || !b.Disabled {
+		t.Fatalf("a conflicting profile is saved off: %v %+v", err, b.Disabled)
+	}
+	if probs := cfg.ProfileProblems(b); len(probs) != 1 || !strings.Contains(probs[0], "“A” already watches the torrent category “movies”") {
+		t.Fatalf("problems: %v", probs)
+	}
+	var nr *config.NotReadyError
+	if _, err := cfg.SetProfileEnabled(b.ID, true); !errors.As(err, &nr) {
+		t.Fatalf("turning on a conflicting profile: %v", err)
+	}
+	if got := cfg.ActiveProfiles(); len(got) != 1 || got[0].Name != "A" {
+		t.Fatalf("active: %+v", got)
+	}
+	// once A is off, B can be on, and then A is the one that cannot
+	if _, err := cfg.SetProfileEnabled(a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.SetProfileEnabled(b.ID, true); err != nil {
+		t.Fatalf("the conflict is gone: %v", err)
+	}
+	if _, err := cfg.SetProfileEnabled(a.ID, true); !errors.As(err, &nr) {
+		t.Fatalf("A must wait for B: %v", err)
+	}
+	// the other client's category does not clash with a torrent one
+	c := profile("C", "", "/o/c")
+	c.SabCategory, c.Mode = "movies", config.ModeAuto
+	if got, err := cfg.SaveProfile(c); err != nil || got.Disabled {
+		t.Fatalf("a usenet category of the same name is another category: %v %+v", err, got.Disabled)
+	}
+	// an automatic profile needs a category; a manual one needs none and never clashes
+	auto := profile("None", "", "/o/n")
+	auto.Mode = config.ModeAuto
+	if _, err := cfg.SaveProfile(auto); err == nil || !strings.Contains(err.Error(), "needs a download category") {
+		t.Fatalf("automatic without a category: %v", err)
+	}
+	man, err := cfg.SaveProfile(profile("Manual", "", "/o/m"))
+	if err != nil || man.Disabled || man.Mode != config.ModeManual {
+		t.Fatalf("a manual profile needs no category: %v %+v", err, man)
+	}
+	if got := cfg.ActiveProfiles(); len(got) != 2 {
+		t.Fatalf("a manual profile watches nothing: %+v", got)
+	}
+	// turning one off is always allowed, and unknown ids are not found
+	if _, err := cfg.SetProfileEnabled("nope", false); !errors.Is(err, config.ErrNotFound) {
+		t.Fatalf("unknown id: %v", err)
+	}
+}
+
+// Profiles saved before they had a type and a failure policy take what the shared settings said.
+func TestProfilesSavedBeforeTypeAndFailurePolicyAreUpgraded(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		_, st, _ := open(t)
+		d := config.DefaultProfile()
+		d.Name, d.Category, d.Mode, d.OnFailure = "Old", "tv", "", ""
+		none := d
+		none.Name, none.Category = "NoCategory", ""
+		d2 := d
+		d2.Name, d2.Category = "Old2", "movies"
+		if err := st.SetJSON("profiles", []config.Profile{d, d2, none}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetJSON("engine", map[string]any{
+			"workDir": "/w", "autoProcess": on, "queue": map[string]any{"concurrency": 2, "failurePolicy": "fail_closed"},
+			"progress": map[string]any{"downloadShare": 0.9},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := config.ModeManual
+		if on {
+			want = config.ModeAuto
+		}
+		got := cfg.Profiles()
+		if got[0].Mode != want || got[1].Mode != want || got[0].OnFailure != "fail_closed" {
+			t.Fatalf("autoProcess=%v: %q %q %q", on, got[0].Mode, got[1].Mode, got[0].OnFailure)
+		}
+		if got[2].Mode != config.ModeManual {
+			t.Fatalf("without a category it cannot be automatic: %q", got[2].Mode)
+		}
+		// saved: the next load does not decide again
+		if cfg2, _ := config.Load(st); cfg2.Profiles()[0].Mode != want {
+			t.Fatal("the upgrade is saved")
+		}
+	}
+}
+
+func TestWorkFolderComesFromTheEnvironment(t *testing.T) {
+	t.Setenv("WORK_DIR", "/scratch/work")
+	cfg, _, _ := open(t)
+	if got := cfg.Engine().WorkDir; got != "/scratch/work" {
+		t.Fatalf("work dir: %q", got)
 	}
 }

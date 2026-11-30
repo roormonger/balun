@@ -84,7 +84,7 @@ func setup(t *testing.T, fake *fakeClient) (*Watcher, *fakeEnqueuer, *config.Ser
 		t.Fatal(err)
 	}
 	p := config.DefaultProfile()
-	p.Name, p.Category = "TV", "tv"
+	p.Name, p.Category, p.Mode, p.Disabled = "TV", "tv", config.ModeAuto, true // off until a test turns it on
 	if _, err := cfg.SaveProfile(p); err != nil {
 		t.Fatal(err)
 	}
@@ -102,11 +102,7 @@ func TestOffByDefault(t *testing.T) {
 		t.Fatalf("queued while switched off: %v", enq.reqs)
 	}
 	// and switching it on later does not count that as the first look
-	e := w.cfg.Engine()
-	e.AutoProcess = true
-	if err := w.cfg.SetEngine(e); err != nil {
-		t.Fatal(err)
-	}
+	turnOn(t, w.cfg)
 	w.Poll(context.Background())
 	if len(enq.reqs) != 0 {
 		t.Fatal("the first look after switching on only notes what is already finished")
@@ -116,11 +112,7 @@ func TestOffByDefault(t *testing.T) {
 func TestFinishedDownloadsAreQueuedOnceAndOldOnesLeftAlone(t *testing.T) {
 	fake := newFakeClient(t)
 	w, enq, cfg := setup(t, fake)
-	e := cfg.Engine()
-	e.AutoProcess = true
-	if err := cfg.SetEngine(e); err != nil {
-		t.Fatal(err)
-	}
+	turnOn(t, cfg)
 	ctx := context.Background()
 
 	// one was finished before the first look, one is still downloading
@@ -151,9 +143,7 @@ func TestFinishedDownloadsAreQueuedOnceAndOldOnesLeftAlone(t *testing.T) {
 func TestAProblemIsRetriedAndNothingToDoIsRemembered(t *testing.T) {
 	fake := newFakeClient(t)
 	w, enq, cfg := setup(t, fake)
-	e := cfg.Engine()
-	e.AutoProcess = true
-	cfg.SetEngine(e)
+	turnOn(t, cfg)
 	ctx := context.Background()
 	fake.set()
 	w.Poll(ctx) // the first look: nothing yet
@@ -174,5 +164,15 @@ func TestAProblemIsRetriedAndNothingToDoIsRemembered(t *testing.T) {
 	w.Poll(ctx)
 	if len(enq.reqs) != 2 {
 		t.Fatalf("b must be looked at once: %d", len(enq.reqs))
+	}
+}
+
+// turnOn switches every profile on.
+func turnOn(t *testing.T, cfg *config.Service) {
+	t.Helper()
+	for _, p := range cfg.Profiles() {
+		if _, err := cfg.SetProfileEnabled(p.ID, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

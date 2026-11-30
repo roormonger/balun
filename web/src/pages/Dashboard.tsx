@@ -1,5 +1,6 @@
-import { Alert, Card } from '@heroui/react'
-import { formatBytes, type ProfilesView, type StatsResponse } from '../api'
+import { Alert, Button, Card, toast } from '@heroui/react'
+import { useState } from 'react'
+import { api, errMsg, formatBytes, type ProfilesView, type StatsResponse } from '../api'
 import { JobBoard } from '../components/JobBoard'
 import { usePoll } from '../usePoll'
 
@@ -26,6 +27,7 @@ function StatCards() {
   ]
   return (
     <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
+      <JobsAtOnce />
       {cards.map((c) => (
         <Card key={c.label}>
           <Card.Content className="flex flex-col gap-1">
@@ -35,6 +37,50 @@ function StatCards() {
         </Card>
       ))}
     </div>
+  )
+}
+
+const MIN_JOBS = 1
+const MAX_JOBS = 8
+
+// How many jobs run at the same time (encodes and remuxes alike): changed with the chevrons below the number.
+function JobsAtOnce() {
+  const { data, setData } = usePoll<{ limit: number }>('/queue', 5000)
+  const [busy, setBusy] = useState(false)
+  const limit = data?.limit
+
+  async function change(by: number) {
+    if (limit === undefined) return
+    setBusy(true)
+    try {
+      setData(await api<{ limit: number }>('PUT', '/queue', { limit: limit + by }))
+    } catch (e) {
+      toast.danger(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chevron = (d: string) => (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={d} />
+    </svg>
+  )
+  return (
+    <Card>
+      <Card.Content className="flex flex-col items-start gap-1">
+        <span className="text-sm text-muted">Jobs at once</span>
+        <span className="text-3xl font-semibold">{limit ?? '…'}</span>
+        <div className="flex gap-1">
+          <Button isIconOnly size="sm" variant="secondary" aria-label="Run one more job at once" isDisabled={busy || limit === undefined || limit >= MAX_JOBS} onPress={() => void change(1)}>
+            {chevron('m6 15 6-6 6 6')}
+          </Button>
+          <Button isIconOnly size="sm" variant="secondary" aria-label="Run one job fewer at once" isDisabled={busy || limit === undefined || limit <= MIN_JOBS} onPress={() => void change(-1)}>
+            {chevron('m6 9 6 6 6-6')}
+          </Button>
+        </div>
+      </Card.Content>
+    </Card>
   )
 }
 
