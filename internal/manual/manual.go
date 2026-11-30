@@ -400,6 +400,7 @@ type AutoRequest struct {
 	ItemID     string // torrent hash or SABnzbd job id
 	ItemName   string
 	Category   string
+	Arr        string // what the Sonarr or Radarr that sent it says, as JSON ("" if unknown)
 }
 
 // EnqueueAuto queues one job per video file of a finished download, with the profile's output
@@ -447,7 +448,7 @@ func (m *Manager) EnqueueAuto(req AutoRequest) (EnqueueResult, error) {
 		}
 		j := store.ManualJob{Batch: batch, SrcPath: f.Path, RelDir: rel, ProfileName: p.Name, ProfileJSON: string(snap),
 			Mode: ModeOutput, OutDir: outDir, SrcSize: f.Size,
-			Origin: store.OriginAuto, ClientKind: req.ClientKind, ClientID: req.ClientID, ItemID: req.ItemID, ItemName: req.ItemName, Category: req.Category}
+			Origin: store.OriginAuto, ClientKind: req.ClientKind, ClientID: req.ClientID, ItemID: req.ItemID, ItemName: req.ItemName, Category: req.Category, Arr: req.Arr}
 		if err := m.st.AddManualJob(&j); err != nil {
 			return res, err
 		}

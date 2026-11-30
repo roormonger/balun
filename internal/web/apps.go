@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -241,6 +242,7 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
 			return
 		}
+		s.forgetInstalls(kind, id)
 		writeJSON(w, http.StatusOK, s.buildHolyArrs(r))
 		return
 	}
@@ -252,6 +254,7 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
 		return
 	}
+	s.forgetInstalls(kind, id)
 	writeJSON(w, http.StatusOK, map[string]string{"removed": id})
 }
 
@@ -261,39 +264,49 @@ func (s *Server) installApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if kind == "holyarrs" {
-		s.installDownloader(w, r)
-		return
-	}
 	var f installForm
 	if !readJSON(w, r, &f) {
 		return
+	}
+	cx, cancel := ctx(r)
+	defer cancel()
+	res, status, err := s.install(cx, kind, id, f)
+	if err != nil {
+		writeErr(w, status, err.Error())
+		return
+	}
+	if res.Applied {
+		s.rememberInstall(kind, id, f)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// install adds this app to one connected app (HolyArrs, Sonarr or Radarr), or only shows what would
+// be sent when f.Apply is false.
+func (s *Server) install(cx context.Context, kind, id string, f installForm) (installResult, int, error) {
+	if kind == "holyarrs" {
+		return s.installHolyArrs(cx, f)
 	}
 	cfg := s.cfg.Get()
 	label := appLabel(kind)
 	app, found := appSaved(cfg, kind, id)
 	if !found {
-		writeErr(w, http.StatusNotFound, "no such app")
-		return
+		return installResult{}, http.StatusNotFound, errors.New("no such app")
 	}
 	if app.URL == "" || app.APIKey == "" {
-		writeErr(w, http.StatusBadRequest, "connect to "+label+" first (address and API key, under Connected apps)")
-		return
+		return installResult{}, http.StatusBadRequest, errors.New("connect to " + label + " first (address and API key, under Connected apps)")
 	}
 	f.URL = strings.TrimRight(strings.TrimSpace(f.URL), "/")
 	f.Category = strings.TrimSpace(f.Category)
 	if u, err := url.Parse(f.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-		writeErr(w, http.StatusBadRequest, "enter the address "+label+" uses to reach this app, such as http://balun:8081 (no name or password in it)")
-		return
+		return installResult{}, http.StatusBadRequest, errors.New("enter the address " + label + " uses to reach this app, such as http://balun:8081 (no name or password in it)")
 	}
 	if f.Category == "" || strings.ContainsAny(f.Category, "/\\") {
-		writeErr(w, http.StatusBadRequest, "choose a category (1 to 64 characters, no slashes)")
-		return
+		return installResult{}, http.StatusBadRequest, errors.New("choose a category (1 to 64 characters, no slashes)")
 	}
 	clientLabel, base, err := clientTarget(cfg, f.Kind, f.ClientID)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return installResult{}, http.StatusBadRequest, err
 	}
 	// A client other than the first is reached through its own path on this app's address.
 	f.URL += base
@@ -303,35 +316,28 @@ func (s *Server) installApp(w http.ResponseWriter, r *http.Request) {
 	case "qbit":
 		e := cfg.Emulated
 		if e.Username == "" || e.Password == "" {
-			writeErr(w, http.StatusBadRequest, label+" signs in to qBittorrent with a user name and password. Set them under Connection and save first")
-			return
+			return installResult{}, http.StatusBadRequest, errors.New(label + " signs in to qBittorrent with a user name and password. Set them under Connection and save first")
 		}
 		sp.Name, sp.Implementation, sp.Username, sp.Password = "Balun ("+clientLabel+")", "QBittorrent", e.Username, e.Password
 		sent.Kind, sent.SignIn = "qbittorrent", "the user name and password"
 	case "sab":
 		if cfg.EmulatedSab.APIKey == "" {
-			writeErr(w, http.StatusBadRequest, "set an API key for the connected apps (under Connection) and save it first")
-			return
+			return installResult{}, http.StatusBadRequest, errors.New("set an API key for the connected apps (under Connection) and save it first")
 		}
 		sp.Name, sp.Implementation, sp.APIKey = "Balun ("+clientLabel+")", "Sabnzbd", cfg.EmulatedSab.APIKey
 		sent.Kind, sent.SignIn = "sabnzbd", "the API key"
 	default:
-		writeErr(w, http.StatusBadRequest, "kind must be qbit or sab")
-		return
+		return installResult{}, http.StatusBadRequest, errors.New("kind must be qbit or sab")
 	}
 	sent.Name = sp.Name
 
 	c, err := arr.New(arr.Kind(kind), app.URL, app.APIKey)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return installResult{}, http.StatusBadRequest, err
 	}
-	cx, cancel := ctx(r)
-	defer cancel()
 	list, err := c.DownloadClients(cx)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
+		return installResult{}, http.StatusBadGateway, err
 	}
 	res := installResult{Action: "create", Sent: sent}
 	var cid int64
@@ -340,27 +346,23 @@ func (s *Server) installApp(w http.ResponseWriter, r *http.Request) {
 		cid, res.Action = existing.ID(), "update"
 		res.Existing = &installExisting{ID: cid, URL: existing.Address(), Category: existing.Category(arr.Kind(kind)), Health: map[bool]string{true: "enabled", false: "disabled"}[existing.Enabled()]}
 	} else if existing, err = c.Schema(cx, sp.Implementation); err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
+		return installResult{}, http.StatusBadGateway, err
 	}
 	form, err := c.Build(existing, sp)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
+		return installResult{}, http.StatusBadGateway, err
 	}
 	if !f.Apply {
-		writeJSON(w, http.StatusOK, res)
-		return
+		return res, http.StatusOK, nil
 	}
 	saved, err := c.Save(cx, cid, form)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
+		return installResult{}, http.StatusBadGateway, err
 	}
 	res.Applied, res.Tested = true, true
 	if saved.ID() != 0 {
 		form["id"] = saved.ID()
 	}
 	res.TestOK, res.TestMsg = c.Test(cx, form)
-	writeJSON(w, http.StatusOK, res)
+	return res, http.StatusOK, nil
 }

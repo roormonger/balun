@@ -61,6 +61,9 @@ type clientsView struct {
 		Port string `json:"port"`
 	} `json:"front"`
 	SetupDone bool `json:"setupDone"`
+	// Pushed is what became of sending new credentials to the connected apps this app is installed in
+	// (set only in the answer to saving them).
+	Pushed []pushResult `json:"pushed,omitempty"`
 	// SavedID is the id of the client the request just saved (set only in that answer).
 	SavedID string `json:"savedId,omitempty"`
 }
@@ -484,7 +487,9 @@ func (s *Server) saveEmulatedSab(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
+	v := s.buildClients(r)
+	v.Pushed = s.pushInstalls("sab") // the apps that were given the old key get the new one
+	writeJSON(w, http.StatusOK, v)
 }
 
 // emulatedQbitSet says whether the connected apps have some way to sign in to the emulated qBittorrent.
@@ -533,7 +538,9 @@ func (s *Server) saveEmulated(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not save: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.buildClients(r))
+	v := s.buildClients(r)
+	v.Pushed = s.pushInstalls("qbit") // the apps that were given the old credentials get the new ones
+	writeJSON(w, http.StatusOK, v)
 }
 
 // versionNote warns when a download client reports a version older than the minimum.

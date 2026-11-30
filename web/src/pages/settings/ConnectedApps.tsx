@@ -1,8 +1,8 @@
 import { Button, Chip, Input, Label, Modal, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
-import { api, errMsg, type AppKind, type ClientsView, type HolyArrsReport, type HolyArrsView } from '../../api'
+import { api, errMsg, type AppKind, type HolyArrsReport, type HolyArrsView } from '../../api'
 import { AppIcon } from '../../components/AppIcon'
-import { APP_LABEL, InstallDialog } from '../../components/InstallDialog'
+import { APP_LABEL } from '../../components/InstallDialog'
 import { usePoll } from '../../usePoll'
 import { ErrorAlert } from '../Dashboard'
 import { useRevealed, useSecretField } from './shared'
@@ -16,15 +16,11 @@ const KINDS: { id: AppKind; note: string; placeholder: string; keyHelp: string }
 const kindInfo = (k: AppKind) => KINDS.find((x) => x.id === k)!
 const ORDER: AppKind[] = ['sonarr', 'radarr', 'holyarrs']
 
-// The one address the apps use for the emulated clients: the backend port, no path.
-const backendUrl = (f: { host: string; port: string }) => `${window.location.protocol}//${f.host}:${f.port}`
-
 type Ref = { kind: AppKind; id: string }
 
-export function ConnectedApps({ clients }: { clients: ClientsView }) {
+export function ConnectedApps() {
   const { data, error, setData } = usePoll<{ apps: HolyArrsView[] }>('/apps')
   const [editing, setEditing] = useState<Ref | 'new' | null>(null)
-  const [installing, setInstalling] = useState<HolyArrsView | null>(null)
   const [removing, setRemoving] = useState<HolyArrsView | null>(null)
   const [busy, setBusy] = useState('')
   if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
@@ -73,7 +69,7 @@ export function ConnectedApps({ clients }: { clients: ClientsView }) {
     <>
       <ListCard
         title="Connected apps"
-        description="Your Sonarrs, Radarrs and HolyArrs. Connect each with its address and API key so Balun can check them and install itself as their download client."
+        description="Your Sonarrs, Radarrs and HolyArrs. Connect each with its address and API key so Balun can check them. The Connection tab installs Balun in them as a download client."
         action={<Button onPress={() => setEditing('new')}>Add app</Button>}
       >
         {configured.length === 0 && <Empty>No app connected yet. Balun still works without: point the app&apos;s download client at it by hand.</Empty>}
@@ -101,11 +97,6 @@ export function ConnectedApps({ clients }: { clients: ClientsView }) {
             }
             actions={
               <>
-                {a.connected && (
-                  <Button size="sm" onPress={() => setInstalling(a)}>
-                    Install as download client
-                  </Button>
-                )}
                 <Button size="sm" variant="secondary" onPress={() => setEditing({ kind: a.kind, id: a.id })}>
                   Edit
                 </Button>
@@ -131,7 +122,6 @@ export function ConnectedApps({ clients }: { clients: ClientsView }) {
           onClose={() => setEditing(null)}
         />
       )}
-      {installing && <InstallDialog app={installing} clients={clients} defaultUrl={backendUrl(clients.front)} onClose={() => setInstalling(null)} />}
       {removing && (
         <ConfirmRemove
           title={`Remove ${removing.name}?`}

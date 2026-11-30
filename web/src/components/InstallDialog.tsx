@@ -2,11 +2,12 @@ import { Button, Input, Label, Modal, TextField } from '@heroui/react'
 import { useState } from 'react'
 import { api, errMsg, type AppKind, type ClientsView, type InstallResult, type ProfilesView } from '../api'
 import { usePoll } from '../usePoll'
+import { AppIcon } from './AppIcon'
 import { Pick } from './Form'
 
 export const APP_LABEL: Record<AppKind, string> = { sonarr: 'Sonarr', radarr: 'Radarr', holyarrs: 'HolyArrs' }
 
-type Kind = 'qbit' | 'sab'
+export type Kind = 'qbit' | 'sab'
 
 // Adds this app to Sonarr, Radarr or HolyArrs as a download client, or updates it if it is already
 // there. Everything that is sent (except the key) is a field here, and one press sends it.
@@ -14,18 +15,20 @@ const addressKey = 'balun.installAddress'
 
 export function InstallDialog({
   app,
+  kind,
   clients,
   defaultUrl,
   onClose,
 }: {
   app: { kind: AppKind; id: string; name: string }
+  // Which of Balun's emulated clients is being installed.
+  kind: Kind
   clients: ClientsView
   defaultUrl: string
   onClose: () => void
 }) {
   const label = app.name
   const profiles = usePoll<ProfilesView>('/profiles')
-  const [kind, setKind] = useState<Kind>('qbit')
   // Which of Balun's download clients of this type the app should use.
   const mine = clients.clients.filter((c) => c.kind === kind && c.enabled)
   const [clientId, setClientId] = useState('')
@@ -84,19 +87,16 @@ export function InstallDialog({
         <Modal.Dialog className="sm:max-w-lg">
           <Modal.CloseTrigger />
           <Modal.Header>
-            <Modal.Heading>Install in {label}</Modal.Heading>
-            <p className="mt-1 text-sm text-muted">Adds Balun to {label} as a download client, or updates it if it is already there. The sign-in details are filled in for you.</p>
+            <Modal.Heading className="flex items-center gap-2">
+              <AppIcon kind={app.kind} size={28} />
+              Install {kind === 'qbit' ? 'qBittorrent' : 'SABnzbd'} in {label}
+            </Modal.Heading>
+            <p className="mt-1 text-sm text-muted">
+              Adds Balun to {label} as a {kind === 'qbit' ? 'qBittorrent' : 'SABnzbd'} download client, or updates it if it is already there. The sign-in details are filled in
+              for you, and when you change them under Connection they are sent to {label} again.
+            </p>
           </Modal.Header>
           <Modal.Body className="flex flex-col gap-4 p-6">
-            <Pick
-              label="Download client type"
-              value={kind}
-              options={[
-                { id: 'qbit', label: 'qBittorrent (torrents)' },
-                { id: 'sab', label: 'SABnzbd (usenet)' },
-              ]}
-              onChange={(v) => edit(() => setKind(v as Kind))}
-            />
             {mine.length > 1 && (
               <Pick
                 label={`${kind === 'qbit' ? 'qBittorrent' : 'SABnzbd'} to send downloads to`}

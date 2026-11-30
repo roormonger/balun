@@ -49,20 +49,22 @@ type ManualJob struct {
 	ItemID     string `json:"itemId"` // torrent hash or SABnzbd job id
 	ItemName   string `json:"itemName"`
 	Category   string `json:"category"`
-	Created    int64  `json:"created"` // unix milliseconds
-	Started    int64  `json:"started"`
-	Finished   int64  `json:"finished"`
+	// Arr is what the Sonarr or Radarr that sent the download says about it, as JSON ("" if unknown).
+	Arr      string `json:"arr"`
+	Created  int64  `json:"created"` // unix milliseconds
+	Started  int64  `json:"started"`
+	Finished int64  `json:"finished"`
 }
 
 const manualCols = `id, batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status, note, plan,
 	out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed,
-	origin, client_kind, client_id, item_id, item_name, category`
+	origin, client_kind, client_id, item_id, item_name, category, arr`
 
 func scanManual(sc interface{ Scan(...any) error }) (ManualJob, error) {
 	var j ManualJob
 	err := sc.Scan(&j.ID, &j.Batch, &j.SrcPath, &j.RelDir, &j.ProfileName, &j.ProfileJSON, &j.Mode, &j.OutDir, &j.Status,
 		&j.Note, &j.Plan, &j.OutPath, &j.SrcSize, &j.OutSize, &j.Created, &j.Started, &j.Finished, &j.AudioRemoved, &j.SubsRemoved,
-		&j.Origin, &j.ClientKind, &j.ClientID, &j.ItemID, &j.ItemName, &j.Category)
+		&j.Origin, &j.ClientKind, &j.ClientID, &j.ItemID, &j.ItemName, &j.Category, &j.Arr)
 	return j, err
 }
 
@@ -79,10 +81,10 @@ func (s *Store) AddManualJob(j *ManualJob) error {
 	}
 	res, err := s.db.Exec(`INSERT INTO manual_jobs(batch, src_path, rel_dir, profile_name, profile_json, mode, out_dir, status,
 		note, plan, out_path, src_size, out_size, created, started, finished, audio_removed, subs_removed,
-		origin, client_kind, client_id, item_id, item_name, category) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		origin, client_kind, client_id, item_id, item_name, category, arr) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.Batch, j.SrcPath, j.RelDir, j.ProfileName, j.ProfileJSON, j.Mode, j.OutDir, j.Status,
 		j.Note, j.Plan, j.OutPath, j.SrcSize, j.OutSize, j.Created, j.Started, j.Finished, j.AudioRemoved, j.SubsRemoved,
-		j.Origin, j.ClientKind, j.ClientID, j.ItemID, j.ItemName, j.Category)
+		j.Origin, j.ClientKind, j.ClientID, j.ItemID, j.ItemName, j.Category, j.Arr)
 	if err != nil {
 		return err
 	}

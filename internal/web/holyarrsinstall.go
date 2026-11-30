@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -124,34 +125,25 @@ func buildInstall(f installForm, cfg config.Settings) (holyarrs.DownloaderInput,
 	return in, sent, nil
 }
 
-// installDownloader previews or applies "add this app to HolyArrs as a downloader". It finds an
+// installHolyArrs previews or applies "add this app to HolyArrs as a downloader". It finds an
 // existing one (by name, or the same kind at the same address) and updates it, otherwise creates it.
-func (s *Server) installDownloader(w http.ResponseWriter, r *http.Request) {
-	var f installForm
-	if !readJSON(w, r, &f) {
-		return
-	}
+// On failure it returns the HTTP status to answer with.
+func (s *Server) installHolyArrs(cx context.Context, f installForm) (installResult, int, error) {
 	cfg := s.cfg.Get()
 	if cfg.HolyArrs.URL == "" || cfg.HolyArrs.APIKey == "" {
-		writeErr(w, http.StatusBadRequest, "connect to HolyArrs first (address and API key, under Connected apps)")
-		return
+		return installResult{}, http.StatusBadRequest, errors.New("connect to HolyArrs first (address and API key, under Connected apps)")
 	}
 	in, sent, err := buildInstall(f, cfg)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return installResult{}, http.StatusBadRequest, err
 	}
 	c, err := holyarrs.New(cfg.HolyArrs.URL, cfg.HolyArrs.APIKey)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return installResult{}, http.StatusBadRequest, err
 	}
-	cx, cancel := ctx(r)
-	defer cancel()
 	list, err := c.Downloaders(cx)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
+		return installResult{}, http.StatusBadGateway, err
 	}
 	res := installResult{Action: "create", Sent: sent}
 	var id int64
@@ -160,18 +152,35 @@ func (s *Server) installDownloader(w http.ResponseWriter, r *http.Request) {
 		res.Existing = &installExisting{ID: ex.ID, URL: ex.URL, Category: ex.Category, Health: ex.Health.State}
 	}
 	if !f.Apply {
-		writeJSON(w, http.StatusOK, res)
-		return
+		return res, http.StatusOK, nil
 	}
 	d, err := c.SaveDownloader(cx, id, in)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
+		return installResult{}, http.StatusBadGateway, err
 	}
 	res.Applied = true
 	if d.ID != 0 {
 		res.Tested = true
 		res.TestOK, res.TestMsg = c.TestDownloader(cx, d.ID, in)
+	}
+	return res, http.StatusOK, nil
+}
+
+// installDownloader is the older address of the HolyArrs install (the app routes cover it now).
+func (s *Server) installDownloader(w http.ResponseWriter, r *http.Request) {
+	var f installForm
+	if !readJSON(w, r, &f) {
+		return
+	}
+	cx, cancel := ctx(r)
+	defer cancel()
+	res, status, err := s.installHolyArrs(cx, f)
+	if err != nil {
+		writeErr(w, status, err.Error())
+		return
+	}
+	if res.Applied {
+		s.rememberInstall("holyarrs", "holyarrs", f)
 	}
 	writeJSON(w, http.StatusOK, res)
 }

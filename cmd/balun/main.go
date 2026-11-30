@@ -83,7 +83,9 @@ func main() {
 	}
 	defer gui.Close()
 	// Finished downloads in a profile's category are queued for processing (when switched on).
-	watch.New(cfg, st, gui.Manager(), prov, sabProv).Start(runCtx)
+	wt := watch.New(cfg, st, gui.Manager(), prov, sabProv)
+	wt.Origins = gui.Origins()
+	wt.Start(runCtx)
 
 	qbitDoor := front.New(cfg, prov, st)
 	sabDoor := sabfront.New(cfg, sabProv, st)

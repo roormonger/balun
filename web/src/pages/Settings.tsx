@@ -101,7 +101,7 @@ function SettingsPage({
             <DownloadClients view={view} onView={onView} />
           </Tabs.Panel>
           <Tabs.Panel className="pt-5" id="apps">
-            <ConnectedApps clients={view} />
+            <ConnectedApps />
           </Tabs.Panel>
           <Tabs.Panel className="pt-5" id="connection">
             <Connection view={view} onView={onView} />

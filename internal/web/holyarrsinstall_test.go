@@ -78,6 +78,21 @@ func TestInstallDownloaderInHolyArrs(t *testing.T) {
 		t.Fatalf("update: %d %v downloaders=%v", code, out["_raw"], f.Downloaders)
 	}
 
+	// new credentials for the emulated client go out to where it is installed, with the rest as sent before
+	before := len(f.Bodies)
+	code, out = call(t, "PUT", api+"/clients/emulated-sab", map[string]string{"apiKey": "sabkey-new-1"})
+	pushed, _ := out["pushed"].([]any)
+	if code != 200 || len(pushed) != 1 || pushed[0].(map[string]any)["ok"] != true || len(f.Bodies) != before+1 {
+		t.Fatalf("push: %d %v bodies %d", code, out["_raw"], len(f.Bodies)-before)
+	}
+	if last := f.Bodies[len(f.Bodies)-1]; last["secret"] != "sabkey-new-1" || last["category"] != "tv-hd" || last["kind"] != "sabnzbd" {
+		t.Fatalf("pushed body: %v", last)
+	}
+	// a client that was never installed has nothing to push to
+	if code, out = call(t, "PUT", api+"/clients/emulated", map[string]string{"apiKey": "qbtkey456"}); code != 200 || out["pushed"] != nil {
+		t.Fatalf("nothing installed yet for qBittorrent: %d %v", code, out["_raw"])
+	}
+
 	// qBittorrent: the API key, no user name, and Remove after seeding on
 	code, out = call(t, "POST", api+"/holyarrs/downloader", map[string]any{"kind": "qbit", "url": "http://balun:8080/qbit", "category": "movies", "apply": true})
 	if code != 200 || out["action"] != "create" || len(f.Downloaders) != 2 {

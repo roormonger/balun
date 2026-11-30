@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"balun/internal/arr"
@@ -45,6 +47,9 @@ type Server struct {
 	manual   *manual.Manager
 	rep      *report.Reporter
 	auth     *auth.Service
+	origins  *arr.Resolver
+
+	installsMu sync.Mutex // the remembered installs in the connected apps
 }
 
 // New builds the GUI server. backendAddr is the listen address of the emulated qBittorrent and
@@ -55,6 +60,7 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 		return nil, err
 	}
 	s := &Server{cfg: cfg, st: st, prov: prov, sabProv: sabProv, static: sub, tools: ffmpeg.FromEnv()}
+	s.origins = arr.NewResolver(cfg)
 	s.manual = manual.New(cfg, st, s.tools)
 	s.rep = report.New(cfg, st, s.manual)
 	if s.auth, err = auth.New(st, os.Getenv("GUI_PASSWORD")); err != nil {
@@ -70,6 +76,10 @@ func New(cfg *config.Service, st *store.Store, prov *backend.Provider, sabProv *
 // emulated clients and the Dashboard share it, so the Dashboard shows what the apps were told.
 func (s *Server) Reporter() *report.Reporter { return s.rep }
 
+// Origins finds which Sonarr or Radarr sent a download. The watcher shares it, so each download
+// is asked about once.
+func (s *Server) Origins() *arr.Resolver { return s.origins }
+
 // Handler returns the GUI's http.Handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -82,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/secrets/reveal", s.revealSecretKey)
 	mux.HandleFunc("POST /api/secrets/reveal-all", s.revealAllSecrets)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
+	mux.HandleFunc("GET /api/arr/poster/{kind}/{id}/{media}", s.poster)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/clients", s.clients)
 	mux.HandleFunc("POST /api/clients/{kind}/test", s.testClient)
@@ -230,8 +241,10 @@ type job struct {
 	ProfileID  string  `json:"profileId"`
 	// What the connected apps are told: a progress (null when it is the real one, passed through)
 	// and, in a few words, why.
-	Reported      *float64 `json:"reported"`
-	ReportedState string   `json:"reportedState"` // passthrough | downloading | transcoding | ready | failed | removed
+	// Arr is what the Sonarr or Radarr that sent the download says about it, when one does.
+	Arr           *arr.Origin `json:"arr,omitempty"`
+	Reported      *float64    `json:"reported"`
+	ReportedState string      `json:"reportedState"` // passthrough | downloading | transcoding | ready | failed | removed
 }
 
 // reported fills in what the connected apps are told about a download.
@@ -305,8 +318,30 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	for i := range out.Jobs {
+		out.Jobs[i].Arr = s.origins.Find(c, out.Jobs[i].ID)
+	}
 	out.Error = strings.Join(errs, "; ")
 	writeJSON(w, http.StatusOK, out)
+}
+
+// poster passes on the poster of a series or movie from the app that has it.
+func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
+	media, err := strconv.Atoi(r.PathValue("media"))
+	if err != nil || media <= 0 {
+		writeErr(w, http.StatusNotFound, "no such poster")
+		return
+	}
+	c, cancel := ctx(r)
+	defer cancel()
+	b, ct, err := s.origins.Poster(c, r.PathValue("kind"), r.PathValue("id"), media)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "no such poster")
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	_, _ = w.Write(b)
 }
 
 // ---- request log -------------------------------------------------------

@@ -1,11 +1,12 @@
 import { Button, Chip, ProgressBar, Spinner, Table, toast } from '@heroui/react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { api, errMsg, formatBytes, type Job, type JobsResponse, type ManualJob, type ManualJobsResponse, type ManualStatus, type Profile } from '../api'
+import { api, errMsg, formatBytes, type Job, type JobsResponse, type ManualJob, type ManualJobsResponse, type ManualStatus, type Profile, parseArr } from '../api'
 import { ErrorAlert } from '../pages/Dashboard'
 import { usePoll } from '../usePoll'
 import { JobLogModal } from './JobLogModal'
 import { ManualJobModal } from './ManualJobModal'
+import { Poster } from './Poster'
 
 const statusColor: Record<ManualStatus, 'default' | 'accent' | 'success' | 'warning' | 'danger'> = {
   queued: 'default',
@@ -126,10 +127,13 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
             {active.map((j) => (
               <div key={j.id} className="flex flex-col gap-2 px-4 py-3">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="font-medium break-all">{baseName(j.srcPath)}</div>
-                    <div className="text-xs break-all text-muted">
-                      {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
+                  <div className="flex min-w-0 items-start gap-3">
+                    <Poster arr={parseArr(j.arr)} />
+                    <div className="min-w-0">
+                      <div className="font-medium break-all">{baseName(j.srcPath)}</div>
+                      <div className="text-xs break-all text-muted">
+                        {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
+                      </div>
                     </div>
                   </div>
                   <div className="flex shrink-0 gap-1">
@@ -177,6 +181,7 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
               <div key={j.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="w-5 shrink-0 text-right text-sm text-muted">{i + 1}</span>
+                  <Poster arr={parseArr(j.arr)} />
                   <div className="min-w-0">
                     <div className="font-medium break-all">{baseName(j.srcPath)}</div>
                     <div className="text-xs break-all text-muted">
@@ -191,10 +196,13 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
             ))}
             {downloading.map((t) => (
               <div key={t.clientId + t.hash} className="flex flex-col gap-1.5 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="font-medium break-all">{t.name}</div>
-                  <div className="text-xs text-muted">
-                    Downloading in {t.clientName || (t.client === 'sab' ? 'SABnzbd' : 'qBittorrent')} · {t.profile} · {formatBytes(t.size)}
+                <div className="flex min-w-0 items-start gap-3">
+                  <Poster arr={t.arr} />
+                  <div className="min-w-0">
+                    <div className="font-medium break-all">{t.name}</div>
+                    <div className="text-xs text-muted">
+                      Downloading in {t.clientName || (t.client === 'sab' ? 'SABnzbd' : 'qBittorrent')} · {t.profile} · {formatBytes(t.size)}
+                    </div>
                   </div>
                 </div>
                 <ProgressBar aria-label={`${t.name} progress`} size="sm" value={t.progress * 100}>
@@ -240,9 +248,14 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
                 {finished.map((j) => (
                   <Table.Row key={j.id} id={String(j.id)}>
                     <Table.Cell>
-                      <div className="font-medium break-all">{baseName(j.srcPath)}</div>
-                      {j.status === 'done' && j.mode === 'output' && <div className="text-xs break-all text-muted">{j.outPath}</div>}
-                      {j.status === 'done' && j.mode === 'replace' && <div className="text-xs text-muted">replaced the original</div>}
+                      <div className="flex items-start gap-3">
+                        <Poster arr={parseArr(j.arr)} />
+                        <div className="min-w-0">
+                          <div className="font-medium break-all">{baseName(j.srcPath)}</div>
+                          {j.status === 'done' && j.mode === 'output' && <div className="text-xs break-all text-muted">{j.outPath}</div>}
+                          {j.status === 'done' && j.mode === 'replace' && <div className="text-xs text-muted">replaced the original</div>}
+                        </div>
+                      </div>
                     </Table.Cell>
                     <Table.Cell>
                       <div>{j.profileName}</div>

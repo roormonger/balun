@@ -14,6 +14,7 @@ export interface Job {
   dlspeed: number
   profile: string
   profileId: string
+  arr?: ArrOrigin
   // What Sonarr and Radarr are told: a progress (null when they get the real one) and why.
   reported: number | null
   reportedState: 'passthrough' | 'downloading' | 'transcoding' | 'ready' | 'failed' | 'removed'
@@ -55,7 +56,16 @@ export interface ClientView {
   hasKey: boolean
 }
 
+// What became of sending new credentials to one connected app this app is installed in.
+export interface PushResult {
+  app: string
+  kind: AppKind
+  ok: boolean
+  message?: string
+}
+
 export interface ClientsView {
+  pushed?: PushResult[]
   clients: ClientView[]
   emulated: { username: string; hasPassword: boolean; hasApiKey: boolean }
   emulatedSab: { hasKey: boolean }
@@ -321,6 +331,30 @@ export interface ManualJob {
   itemId: string
   itemName: string
   category: string
+  // What the Sonarr or Radarr that sent the download says about it, as JSON ("" when unknown).
+  arr: string
+}
+
+// What the Sonarr or Radarr that sent a download says about it.
+export interface ArrOrigin {
+  app: 'sonarr' | 'radarr'
+  appId: string
+  appName: string
+  mediaId: number
+  title: string
+  year?: number
+  season?: number
+  episodes?: string[]
+  release?: string
+}
+
+export function parseArr(s: string | undefined): ArrOrigin | null {
+  if (!s) return null
+  try {
+    return JSON.parse(s) as ArrOrigin
+  } catch {
+    return null
+  }
 }
 
 // The dashboard totals.

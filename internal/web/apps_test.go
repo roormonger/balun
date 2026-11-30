@@ -144,12 +144,26 @@ func TestConnectedSonarrAndInstall(t *testing.T) {
 		t.Fatalf("form: %v", got)
 	}
 
+	// a new password for the emulated qBittorrent goes out to the Sonarr it is installed in
+	code, out = call(t, "PUT", api+"/clients/emulated", map[string]string{"username": "arr", "password": "new-secret-pass"})
+	pushed, _ := out["pushed"].([]any)
+	if code != 200 || len(pushed) != 1 || pushed[0].(map[string]any)["ok"] != true || len(f.Bodies) != 2 {
+		t.Fatalf("push: %d %v bodies %d", code, out["_raw"], len(f.Bodies))
+	}
+	if got := fieldsOf(f.Bodies[1]); got["password"] != "new-secret-pass" || got["tvCategory"] != "tv" || got["host"] != "balun" {
+		t.Fatalf("pushed form: %v", got)
+	}
+
 	// removing the connection forgets the key
 	if code, out = call(t, "DELETE", api+"/apps/sonarr/sonarr", nil); code != 200 || len(cfg.Get().Sonarrs) != 0 {
 		t.Fatalf("delete: %d %v", code, out)
 	}
 	if code, _ = call(t, "DELETE", api+"/apps/sonarr/sonarr", nil); code != 404 {
 		t.Fatal("deleting twice")
+	}
+	// the removed app is forgotten: saving the credentials again pushes to nobody
+	if _, out = call(t, "PUT", api+"/clients/emulated", map[string]string{"username": "arr", "password": "newer-pass-1"}); out["pushed"] != nil {
+		t.Fatalf("pushed to a removed app: %v", out["_raw"])
 	}
 	if code, _ = call(t, "PUT", api+"/apps/nope/new", map[string]string{"url": f.URL, "apiKey": "x"}); code != 404 {
 		t.Fatal("unknown app")

@@ -4,12 +4,14 @@ package watch
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
 	"sync"
 	"time"
 
+	"balun/internal/arr"
 	backend "balun/internal/backend/qbit"
 	sabbackend "balun/internal/backend/sab"
 	"balun/internal/config"
@@ -34,6 +36,8 @@ type Watcher struct {
 
 	// Interval is how often the clients are asked.
 	Interval time.Duration
+	// Origins finds which Sonarr or Radarr sent a download.
+	Origins *arr.Resolver
 
 	mu      sync.Mutex
 	lastErr map[string]time.Time // when a problem with a download was last logged
@@ -41,7 +45,7 @@ type Watcher struct {
 
 // New creates a watcher.
 func New(cfg *config.Service, st *store.Store, enq Enqueuer, q *backend.Provider, sab *sabbackend.Provider) *Watcher {
-	return &Watcher{cfg: cfg, st: st, enq: enq, q: q, sab: sab, Interval: 5 * time.Second, lastErr: map[string]time.Time{}}
+	return &Watcher{cfg: cfg, st: st, enq: enq, q: q, sab: sab, Interval: 5 * time.Second, Origins: arr.NewResolver(cfg), lastErr: map[string]time.Time{}}
 }
 
 // Start polls until ctx is cancelled.
@@ -164,7 +168,7 @@ func (w *Watcher) handle(ctx context.Context, kind, clientID, clientName, cat st
 		key := fmt.Sprintf("item:%s:%s:%s", kind, clientID, it.id)
 		res, err := w.enq.EnqueueAuto(manual.AutoRequest{
 			Profile: prof, Path: appPath, ClientKind: kind, ClientID: clientID,
-			ItemID: it.id, ItemName: it.name, Category: cat,
+			ItemID: it.id, ItemName: it.name, Category: cat, Arr: w.origin(ctx, it.id),
 		})
 		if err != nil {
 			hint := ""
@@ -183,6 +187,17 @@ func (w *Watcher) handle(ctx context.Context, kind, clientID, clientName, cat st
 			w.problem("db", "could not save what was watched: %v", err)
 		}
 	}
+}
+
+// origin asks which connected Sonarr or Radarr sent a download, by its id, and returns what that
+// app says about it as JSON ("" if none claims it). No category per app is needed for this.
+func (w *Watcher) origin(ctx context.Context, downloadID string) string {
+	o := w.Origins.Find(ctx, downloadID)
+	if o == nil {
+		return ""
+	}
+	b, _ := json.Marshal(o)
+	return string(b)
 }
 
 // problem logs something that went wrong, at most once every ten minutes for the same thing.

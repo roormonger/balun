@@ -1,7 +1,8 @@
 import { AppIcon } from '../../components/AppIcon'
-import { Button, Card, Input, Label, TextField } from '@heroui/react'
+import { Button, Card, Input, Label, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
 import { api, type ClientsView } from '../../api'
+import { InstallButtons } from '../../components/InstallButtons'
 import { generateKey, Mono, useRevealed, useRun, useSecretField } from './shared'
 
 // The one address the apps use for both emulated clients: the backend port, no path.
@@ -15,6 +16,14 @@ function Address({ front }: { front: { host: string; port: string } }) {
       <span className="text-xs text-muted">The same for qBittorrent and SABnzbd. In Docker, use the container name as the host.</span>
     </div>
   )
+}
+
+// Says what became of sending new credentials to the apps this app is installed in.
+function announce(v: ClientsView): ClientsView {
+  const done = (v.pushed ?? []).filter((p) => p.ok).map((p) => p.app)
+  if (done.length > 0) toast.success(`Sent the new credentials to ${done.join(', ')}.`)
+  for (const p of (v.pushed ?? []).filter((x) => !x.ok)) toast.warning(`${p.app}: ${p.message ?? 'could not be updated'}`)
+  return v
 }
 
 // How Sonarr, Radarr and HolyArrs connect to this app: the address, and the credentials they
@@ -32,7 +41,7 @@ export function Connection({ view, onView }: { view: ClientsView; onView: (v: Cl
         <h2 className="text-lg font-semibold">Connection</h2>
         <p className="max-w-2xl text-sm text-muted">
           How Sonarr, Radarr and HolyArrs reach Balun. Add it to them as a qBittorrent and/or SABnzbd download client with the address and credentials below, or use
-          &ldquo;Install as download client&rdquo; on the Connected apps tab to do it for you.
+          the install buttons to do it for you. Where Balun is installed, changing the credentials here sends them on to the app.
         </p>
       </div>
       <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
@@ -67,7 +76,7 @@ export function Connection({ view, onView }: { view: ClientsView; onView: (v: Cl
                     api<ClientsView>('PUT', '/clients/emulated', { username: user, password: passF.value, apiKey: qkeyF.value }).then((v) => {
                       passF.afterSave()
                       qkeyF.afterSave()
-                      return v
+                      return announce(v)
                     }),
                   )
                 }
@@ -79,6 +88,7 @@ export function Connection({ view, onView }: { view: ClientsView; onView: (v: Cl
               </Button>
             </div>
             {qkeyF.value && qkeyF.hint && <p className="text-xs text-muted">Save, then copy it into the app.</p>}
+            <InstallButtons client="qbit" view={view} defaultUrl={backendUrl(view.front)} />
           </Card.Content>
         </Card>
 
@@ -103,7 +113,7 @@ export function Connection({ view, onView }: { view: ClientsView; onView: (v: Cl
                   run('esab', 'Saved the SABnzbd API key.', () =>
                     api<ClientsView>('PUT', '/clients/emulated-sab', { apiKey: keyF.value }).then((v) => {
                       keyF.afterSave()
-                      return v
+                      return announce(v)
                     }),
                   )
                 }
@@ -115,6 +125,7 @@ export function Connection({ view, onView }: { view: ClientsView; onView: (v: Cl
               </Button>
             </div>
             {keyF.value && keyF.hint && <p className="text-xs text-muted">Save, then copy it into the app.</p>}
+            <InstallButtons client="sab" view={view} defaultUrl={backendUrl(view.front)} />
           </Card.Content>
         </Card>
       </div>
