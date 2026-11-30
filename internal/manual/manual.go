@@ -938,12 +938,19 @@ func (m *Manager) RemoveDownload(kind, clientID, itemID string) (bool, error) {
 	if published && pub.OutDir != "" && pub.Top != "" {
 		folders[filepath.Join(pub.OutDir, pub.Top)] = true
 	}
+	var firstErr error
 	for dir := range folders {
 		if err := os.RemoveAll(dir); err != nil {
-			return published, err
+			// Say why a result folder is left behind (a file in use, no permission on the share).
+			if len(jobs) > 0 {
+				m.logf(jobs[0].ID, store.LevelWarn, "remove", "could not delete %s: %v", dir, err)
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
-	return published, nil
+	return published, firstErr
 }
 
 // Cancel stops a queued or running job.
