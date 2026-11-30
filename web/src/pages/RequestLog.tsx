@@ -1,4 +1,4 @@
-import { Button, Card, Chip, Spinner, Table } from '@heroui/react'
+import { Button, Card, Chip, Label, SearchField, Spinner, Table } from '@heroui/react'
 import { useState } from 'react'
 import type { RequestsResponse } from '../api'
 import { usePoll } from '../usePoll'
@@ -41,7 +41,16 @@ export default function RequestLog() {
   )
 }
 
+const shownRows = 300
+
 function Logs({ data, label }: { data: RequestsResponse; label: string }) {
+  const [filter, setFilter] = useState('')
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
+  const matching = data.requests.filter((r) => {
+    const text = `${r.method} ${r.path} ${r.query} ${r.detail} ${r.note} ${r.status}`.toLowerCase()
+    return words.every((w) => text.includes(w))
+  })
+  const rows = matching.slice(0, shownRows)
   return (
     <>
 
@@ -83,6 +92,19 @@ function Logs({ data, label }: { data: RequestsResponse; label: string }) {
       <Card>
         <Card.Header>
           <Card.Title>Latest requests</Card.Title>
+          <Card.Description>
+            {words.length > 0
+              ? `${matching.length} of ${data.requests.length} kept requests match${matching.length > shownRows ? `, the newest ${shownRows} shown` : ''}.`
+              : `The newest ${Math.min(shownRows, data.requests.length)} of ${data.requests.length} kept requests.`}
+          </Card.Description>
+          <SearchField value={filter} onChange={setFilter} name="filter" aria-label="Filter requests">
+            <Label>Filter</Label>
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input className="w-[320px]" placeholder="e.g. delete, 404, history" />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
         </Card.Header>
         <Card.Content>
           <Table>
@@ -97,7 +119,7 @@ function Logs({ data, label }: { data: RequestsResponse; label: string }) {
                   <Table.Column>Note</Table.Column>
                 </Table.Header>
                 <Table.Body renderEmptyState={() => <span className="text-muted">No requests yet.</span>}>
-                  {data.requests.map((r) => (
+                  {rows.map((r) => (
                     <Table.Row key={r.id} id={String(r.id)}>
                       <Table.Cell className="text-muted">{clock(r.ts)}</Table.Cell>
                       <Table.Cell>{r.method}</Table.Cell>

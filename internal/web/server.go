@@ -356,7 +356,7 @@ func (s *Server) requests(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	reqs, err := s.st.ListRequestsFor(source, 200)
+	reqs, err := s.st.ListRequestsFor(source, 2000)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

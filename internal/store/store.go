@@ -203,7 +203,7 @@ type RequestLog struct {
 	Detail string    `json:"detail"` // sanitized summary of the request body
 }
 
-const maxRequestRows = 2000
+const maxRequestRows = 5000
 
 // AddRequest records a request and trims the table to the most recent rows.
 func (s *Store) AddRequest(r RequestLog) error {
