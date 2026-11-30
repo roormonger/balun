@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -337,6 +338,7 @@ func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	b, ct, err := s.origins.Poster(c, r.PathValue("app"), r.PathValue("id"), media)
 	if err != nil {
+		log.Printf("poster: %s title %s: %v", r.PathValue("app"), r.PathValue("media"), err)
 		writeErr(w, http.StatusNotFound, "no such poster")
 		return
 	}

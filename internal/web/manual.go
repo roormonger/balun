@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -38,6 +39,7 @@ func (s *Server) listManual(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.fillOrigins(r, jobs)
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "limit": s.cfg.Engine().Queue.Concurrency})
 }
 
@@ -144,4 +146,28 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		"audioRemoved": t[store.StatAudioRemoved],
 		"subsRemoved":  t[store.StatSubsRemoved],
 	})
+}
+
+// fillOrigins asks the connected apps again about finished downloads whose origin was unknown when the
+// job was queued (HolyArrs may not have listed the download yet), and keeps what they say. The resolver
+// remembers misses, so a download no app knows is not asked about on every call.
+func (s *Server) fillOrigins(r *http.Request, jobs []manual.Job) {
+	c, cancel := ctx(r)
+	defer cancel()
+	asked := 0
+	for i := range jobs {
+		j := &jobs[i]
+		if j.Arr != "" || j.Origin != store.OriginAuto || j.ItemID == "" || j.Status != store.JobDone {
+			continue
+		}
+		if asked++; asked > 30 {
+			return
+		}
+		if o := s.origins.Find(c, j.ItemID); o != nil {
+			if b, err := json.Marshal(o); err == nil {
+				j.Arr = string(b)
+				_ = s.st.SetManualArr(j.ID, j.Arr)
+			}
+		}
+	}
 }

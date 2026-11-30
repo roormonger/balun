@@ -91,12 +91,48 @@ func (c *Client) PosterPath(ctx context.Context, titleID int) (string, error) {
 		return "", fmt.Errorf("HolyArrs answered HTTP %d for title %d", status, titleID)
 	}
 	var t struct {
-		Artwork []string `json:"artwork"`
+		Artwork []json.RawMessage `json:"artwork"`
 	}
 	if err := json.Unmarshal(body, &t); err != nil || len(t.Artwork) == 0 {
 		return "", fmt.Errorf("HolyArrs has no poster for title %d", titleID)
 	}
-	return t.Artwork[0], nil
+	// Each entry is a path, or an object that names the path and what kind of picture it is.
+	var first string
+	for _, raw := range t.Artwork {
+		var p, kind string
+		var str string
+		if json.Unmarshal(raw, &str) == nil {
+			p = str
+		} else {
+			var o map[string]any
+			if json.Unmarshal(raw, &o) != nil {
+				continue
+			}
+			for _, k := range []string{"path", "url", "src", "file"} {
+				if v, ok := o[k].(string); ok && v != "" {
+					p = v
+					break
+				}
+			}
+			kind, _ = o["kind"].(string)
+			if kind == "" {
+				kind, _ = o["type"].(string)
+			}
+		}
+		if p = artworkPath(p); p == "" {
+			continue
+		}
+		if kind == "poster" || strings.Contains(strings.ToLower(p), "poster") {
+			return p, nil
+		}
+		if first == "" && kind != "backdrop" && kind != "fanart" {
+			first = p
+		}
+	}
+	if first == "" {
+		return "", fmt.Errorf("HolyArrs has no poster for title %d", titleID)
+	}
+	return first, nil
 }
 
 // Overview returns the summary of a title ("" when HolyArrs keeps none).
@@ -152,4 +188,20 @@ func (c *Client) Image(ctx context.Context, path string) ([]byte, string, error)
 		ct = http.DetectContentType(b)
 	}
 	return b, ct, nil
+}
+
+// artworkPath turns what HolyArrs gives for a picture (a path, or a full address) into a path
+// under /api/v1/artwork/.
+func artworkPath(p string) string {
+	p = strings.TrimSpace(p)
+	if u, err := url.Parse(p); err == nil && u.Host != "" {
+		p = u.Path
+	}
+	if p != "" && !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if !strings.HasPrefix(p, "/api/v1/") && strings.HasPrefix(p, "/artwork/") {
+		p = "/api/v1" + p
+	}
+	return p
 }

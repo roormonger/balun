@@ -136,6 +136,12 @@ func (s *Store) DeleteManualJob(id int64) error {
 	return err
 }
 
+// SetManualArr saves what the app that sent a download says about it, for a job queued before it knew.
+func (s *Store) SetManualArr(id int64, arr string) error {
+	_, err := s.db.Exec(`UPDATE manual_jobs SET arr=? WHERE id=?`, arr, id)
+	return err
+}
+
 // DeleteFinishedManualJobs removes every job that is no longer queued or running and
 // returns how many were removed.
 func (s *Store) DeleteFinishedManualJobs() (int64, error) {
