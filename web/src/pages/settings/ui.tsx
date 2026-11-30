@@ -1,5 +1,6 @@
 import { Button, Modal } from '@heroui/react'
 import type { ReactNode } from 'react'
+import { AppIcon, type IconKind } from '../../components/AppIcon'
 
 // Small pieces shared by the list-and-modal tabs.
 
@@ -20,9 +21,10 @@ export function ListCard({ title, description, action, children }: { title: stri
 }
 
 // One entry of a list: what it is on the left, its buttons on the right.
-export function Row({ title, subtitle, status, actions }: { title: ReactNode; subtitle?: ReactNode; status?: ReactNode; actions: ReactNode }) {
+export function Row({ icon, title, subtitle, status, actions }: { icon?: IconKind; title: ReactNode; subtitle?: ReactNode; status?: ReactNode; actions: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+      {icon && <AppIcon kind={icon} size={36} />}
       <div className="flex min-w-48 flex-1 flex-col gap-0.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{title}</span>
@@ -65,7 +67,7 @@ export function ConfirmRemove({ title, text, onConfirm, onClose, busy }: { title
 }
 
 // A choice between a few kinds, shown as large buttons.
-export function TypePicker<T extends string>({ value, options, onChange }: { value: T | ''; options: { id: T; label: string; note: string; disabled?: boolean }[]; onChange: (v: T) => void }) {
+export function TypePicker<T extends string>({ value, options, onChange }: { value: T | ''; options: { id: T; label: string; note: string; icon?: IconKind; disabled?: boolean }[]; onChange: (v: T) => void }) {
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {options.map((o) => (
@@ -79,7 +81,10 @@ export function TypePicker<T extends string>({ value, options, onChange }: { val
             (value === o.id ? 'border-accent bg-accent/10' : 'border-separator hover:bg-default')
           }
         >
-          <span className="font-medium">{o.label}</span>
+          <span className="flex items-center gap-2 font-medium">
+            {o.icon && <AppIcon kind={o.icon} size={24} />}
+            {o.label}
+          </span>
           <span className="text-xs text-muted">{o.note}</span>
         </button>
       ))}

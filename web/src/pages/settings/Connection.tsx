@@ -1,3 +1,4 @@
+import { AppIcon } from '../../components/AppIcon'
 import { Button, Card, Input, Label, TextField } from '@heroui/react'
 import { useState } from 'react'
 import { api, type ClientsView } from '../../api'
@@ -37,7 +38,10 @@ export function Connection({ view, onView }: { view: ClientsView; onView: (v: Cl
       <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
         <Card>
           <Card.Header>
-            <Card.Title>As a qBittorrent client</Card.Title>
+            <Card.Title className="flex items-center gap-2">
+              <AppIcon kind="qbit" size={26} />
+              As a qBittorrent client
+            </Card.Title>
             <Card.Description>For torrent downloads.</Card.Description>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3">
@@ -80,7 +84,10 @@ export function Connection({ view, onView }: { view: ClientsView; onView: (v: Cl
 
         <Card>
           <Card.Header>
-            <Card.Title>As a SABnzbd client</Card.Title>
+            <Card.Title className="flex items-center gap-2">
+              <AppIcon kind="sab" size={26} />
+              As a SABnzbd client
+            </Card.Title>
             <Card.Description>For usenet downloads.</Card.Description>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3">

@@ -4,13 +4,14 @@ import { api, type ClientsView, type ClientView } from '../../api'
 import { Pick } from '../../components/Form'
 import { MappingSection } from './Mapping'
 import { useRevealed, useRun, useSecretField, Heading } from './shared'
+import { AppIcon } from '../../components/AppIcon'
 import { ConfirmRemove, Empty, ListCard, Row, TypePicker } from './ui'
 
 type Kind = 'qbit' | 'sab'
 
-const KINDS: { id: Kind; label: string; note: string }[] = [
-  { id: 'qbit', label: 'qBittorrent', note: 'Torrents. Version 4.1 or newer.' },
-  { id: 'sab', label: 'SABnzbd', note: 'Usenet. Version 3.0 or newer.' },
+const KINDS: { id: Kind; label: string; note: string; icon: Kind }[] = [
+  { id: 'qbit', label: 'qBittorrent', note: 'Torrents. Version 4.1 or newer.', icon: 'qbit' },
+  { id: 'sab', label: 'SABnzbd', note: 'Usenet. Version 3.0 or newer.', icon: 'sab' },
 ]
 const LABEL: Record<Kind, string> = { qbit: 'qBittorrent', sab: 'SABnzbd' }
 
@@ -48,6 +49,7 @@ export function DownloadClients({ view, onView }: { view: ClientsView; onView: (
           return (
             <Row
               key={key}
+              icon={c.kind}
               title={c.name}
               status={status}
               subtitle={
@@ -147,7 +149,10 @@ function ClientModal({
         <Modal.Dialog className="sm:max-w-xl">
           <Modal.CloseTrigger />
           <Modal.Header>
-            <Modal.Heading>{client ? `Edit ${client.name}` : 'Add a download client'}</Modal.Heading>
+            <Modal.Heading className="flex items-center gap-2">
+              {kind && <AppIcon kind={kind} size={28} />}
+              {client ? `Edit ${client.name}` : 'Add a download client'}
+            </Modal.Heading>
           </Modal.Header>
           <Modal.Body className="flex flex-col gap-5 p-6">
             {!client && <TypePicker value={kind} onChange={setKind} options={KINDS} />}

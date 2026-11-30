@@ -1,6 +1,7 @@
 import { Button, Chip, Input, Label, Modal, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
 import { api, errMsg, type AppKind, type ClientsView, type HolyArrsReport, type HolyArrsView } from '../../api'
+import { AppIcon } from '../../components/AppIcon'
 import { APP_LABEL, InstallDialog } from '../../components/InstallDialog'
 import { usePoll } from '../../usePoll'
 import { ErrorAlert } from '../Dashboard'
@@ -79,6 +80,7 @@ export function ConnectedApps({ clients }: { clients: ClientsView }) {
         {configured.map((a) => (
           <Row
             key={key(a)}
+            icon={a.kind}
             title={a.name}
             status={
               a.connected ? (
@@ -164,7 +166,10 @@ function AppModal({
         <Modal.Dialog className="sm:max-w-xl">
           <Modal.CloseTrigger />
           <Modal.Header>
-            <Modal.Heading>{existing ? `Edit ${existing.name}` : 'Add an app'}</Modal.Heading>
+            <Modal.Heading className="flex items-center gap-2">
+              {kind && <AppIcon kind={kind} size={28} />}
+              {existing ? `Edit ${existing.name}` : 'Add an app'}
+            </Modal.Heading>
           </Modal.Header>
           <Modal.Body className="flex flex-col gap-5 p-6">
             {start === 'new' && (
@@ -173,7 +178,7 @@ function AppModal({
                 onChange={setKind}
                 options={KINDS.map((k) => {
                   const taken = k.id === 'holyarrs' && holyTaken
-                  return { id: k.id, label: APP_LABEL[k.id], note: taken ? 'Already added.' : k.note, disabled: taken }
+                  return { id: k.id, label: APP_LABEL[k.id], note: taken ? 'Already added.' : k.note, icon: k.id, disabled: taken }
                 })}
               />
             )}
