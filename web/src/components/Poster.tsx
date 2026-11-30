@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type { ArrOrigin } from '../api'
 
-// The poster of the series or movie a download is for, taken from the Sonarr or Radarr that sent it.
-// Without one (a manual job, or an app that does not know it) a plain frame keeps the rows aligned.
+// The poster of the show or movie a download is for, taken from the app that sent it (HolyArrs,
+// Sonarr or Radarr). Without one (a manual job, or a download no app knows) a plain frame keeps the rows aligned.
 export function Poster({ arr, width = 36 }: { arr?: ArrOrigin | null; width?: number }) {
   const [failed, setFailed] = useState(false)
   const height = Math.round(width * 1.5)
-  const src = arr && arr.mediaId > 0 && !failed ? `/api/arr/poster/${arr.app}/${encodeURIComponent(arr.appId)}/${arr.mediaId}` : ''
+  const src = arr && arr.mediaId > 0 && !failed ? `/api/poster/${arr.app}/${encodeURIComponent(arr.appId)}/${arr.mediaId}` : ''
   const label = arr?.title ? `Poster of ${arr.title}` : ''
   return (
     <div

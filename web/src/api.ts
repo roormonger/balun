@@ -331,13 +331,13 @@ export interface ManualJob {
   itemId: string
   itemName: string
   category: string
-  // What the Sonarr or Radarr that sent the download says about it, as JSON ("" when unknown).
+  // What the app that sent the download says about it, as JSON ("" when unknown).
   arr: string
 }
 
-// What the Sonarr or Radarr that sent a download says about it.
+// What the app that sent a download (HolyArrs, Sonarr or Radarr) says about it.
 export interface ArrOrigin {
-  app: 'sonarr' | 'radarr'
+  app: 'holyarrs' | 'sonarr' | 'radarr'
   appId: string
   appName: string
   mediaId: number
@@ -346,6 +346,7 @@ export interface ArrOrigin {
   season?: number
   episodes?: string[]
   release?: string
+  source?: string
 }
 
 export function parseArr(s: string | undefined): ArrOrigin | null {

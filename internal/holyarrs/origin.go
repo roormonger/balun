@@ -1,0 +1,129 @@
+package holyarrs
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Origin is what HolyArrs says a download is for: the title (show or movie) and, for a show,
+// the episodes. HolyArrs is what sends the downloads, so it is the one to ask. A download is
+// found by its id, the torrent hash or the SABnzbd job id, which HolyArrs keeps as its "hash".
+type Origin struct {
+	TitleID     int      `json:"titleId"`
+	Kind        string   `json:"kind"` // show | movie
+	Title       string   `json:"title"`
+	Year        int      `json:"year,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	Season      int      `json:"season,omitempty"`
+	Episodes    []string `json:"episodes,omitempty"` // "S01E02 Name"
+	Release     string   `json:"release,omitempty"`  // the release it grabbed
+	Source      string   `json:"source,omitempty"`   // the indexer
+	RequestedBy string   `json:"requestedBy,omitempty"`
+}
+
+type viewItem struct {
+	Hash        string `json:"hash"`
+	Name        string `json:"name"`
+	TitleID     int    `json:"title_id"`
+	Title       string `json:"title"`
+	Year        int    `json:"year"`
+	Kind        string `json:"kind"`
+	Version     string `json:"version"`
+	Source      string `json:"source_name"`
+	RequestedBy string `json:"requested_by"`
+	Episodes    []struct {
+		Season  int    `json:"season"`
+		Episode int    `json:"episode"`
+		Name    string `json:"name"`
+	} `json:"episodes"`
+}
+
+// Origins returns what HolyArrs says about its newest downloads, by lowercase download id.
+func (c *Client) Origins(ctx context.Context) (map[string]*Origin, error) {
+	status, body, err := c.get(ctx, "/downloads/view?limit=1000")
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("HolyArrs answered HTTP %d when listing downloads", status)
+	}
+	var v struct {
+		Downloads []viewItem `json:"downloads"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, fmt.Errorf("unexpected answer from HolyArrs when listing downloads")
+	}
+	out := make(map[string]*Origin, len(v.Downloads))
+	for _, d := range v.Downloads {
+		if d.Hash == "" || d.TitleID == 0 {
+			continue
+		}
+		o := &Origin{TitleID: d.TitleID, Kind: d.Kind, Title: d.Title, Year: d.Year, Version: d.Version,
+			Release: d.Name, Source: d.Source, RequestedBy: d.RequestedBy}
+		for _, e := range d.Episodes {
+			if o.Season == 0 {
+				o.Season = e.Season
+			}
+			l := fmt.Sprintf("S%02dE%02d", e.Season, e.Episode)
+			if e.Name != "" {
+				l += " " + e.Name
+			}
+			o.Episodes = append(o.Episodes, l)
+		}
+		out[strings.ToLower(d.Hash)] = o
+	}
+	return out, nil
+}
+
+// PosterPath returns where HolyArrs serves the poster of a title ("/api/v1/artwork/<name>.jpg").
+func (c *Client) PosterPath(ctx context.Context, titleID int) (string, error) {
+	status, body, err := c.get(ctx, "/titles/"+strconv.Itoa(titleID))
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("HolyArrs answered HTTP %d for title %d", status, titleID)
+	}
+	var t struct {
+		Artwork []string `json:"artwork"`
+	}
+	if err := json.Unmarshal(body, &t); err != nil || len(t.Artwork) == 0 {
+		return "", fmt.Errorf("HolyArrs has no poster for title %d", titleID)
+	}
+	return t.Artwork[0], nil
+}
+
+// Image fetches a picture HolyArrs serves under /api/v1/artwork/. Nothing else is fetched.
+func (c *Client) Image(ctx context.Context, path string) ([]byte, string, error) {
+	if !strings.HasPrefix(path, "/api/v1/artwork/") || strings.Contains(path, "..") {
+		return nil, "", fmt.Errorf("not a picture")
+	}
+	if u, err := url.Parse(path); err != nil || u.Host != "" {
+		return nil, "", fmt.Errorf("not a picture")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("X-Api-Key", c.key)
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot reach HolyArrs at %s: %w", c.base, stripKey(err, c.key))
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode != http.StatusOK || len(b) == 0 {
+		return nil, "", fmt.Errorf("HolyArrs answered HTTP %d for a picture", resp.StatusCode)
+	}
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" {
+		ct = http.DetectContentType(b)
+	}
+	return b, ct, nil
+}
