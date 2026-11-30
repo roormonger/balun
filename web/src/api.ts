@@ -358,6 +358,29 @@ export function parseArr(s: string | undefined): ArrOrigin | null {
   }
 }
 
+// What one file holds, as the dashboard shows it (bit rates in bits per second).
+export interface MediaSummary {
+  container: string
+  size: number
+  duration?: number
+  bitRate?: number
+  videoCodec?: string
+  width?: number
+  height?: number
+  bitDepth?: number
+  hdr?: string
+  videoBitRate?: number
+  fps?: number
+  audio: { lang?: string; codec: string; channels?: number; layout?: string; bitRate?: number }[]
+  subtitles: number
+}
+
+// A finished job's original and result; a side is null when its file is no longer there.
+export interface Media {
+  before: MediaSummary | null
+  after: MediaSummary | null
+}
+
 // The dashboard totals.
 export interface StatsResponse {
   files: number

@@ -1,6 +1,6 @@
 import { Card } from '@heroui/react'
 import { useEffect, useRef, useState } from 'react'
-import { api, formatBytes, type ManualJob, type ManualJobsResponse, parseArr } from '../api'
+import { api, formatBytes, type ManualJob, type ManualJobsResponse, type Media, type MediaSummary, parseArr } from '../api'
 import { usePoll } from '../usePoll'
 import { Poster } from './Poster'
 
@@ -86,6 +86,7 @@ function Slide({ job, active }: { job: ManualJob; active: boolean }) {
   const arr = parseArr(job.arr)
   const title = arr?.title || job.itemName || baseName(job.srcPath)
   const summary = useSummary(arr, active)
+  const media = useMedia(job.id, active)
   const saved = job.srcSize - job.outSize
   const pct = job.srcSize > 0 ? Math.round((Math.abs(saved) / job.srcSize) * 100) : 0
   return (
@@ -96,24 +97,97 @@ function Slide({ job, active }: { job: ManualJob; active: boolean }) {
           <h2 className="truncate text-xl font-semibold" title={title}>{title}</h2>
           <p className="text-sm text-muted">{[arr?.year, arr?.episodes?.length ? arr.episodes.slice(0, 2).join(', ') + (arr.episodes.length > 2 ? '…' : '') : ''].filter(Boolean).join(' · ') || ' '}</p>
         </div>
-        <p className="line-clamp-5 flex-1 text-sm leading-relaxed text-muted">{summary || (arr ? '' : 'No summary: this file did not come from a connected app.')}</p>
-        <div className="flex gap-6 border-t border-separator pt-3">
-          <Size label="Before" value={formatBytes(job.srcSize)} />
-          <Size label="After" value={formatBytes(job.outSize)} />
-          <Size label={saved >= 0 ? 'Saved' : 'Larger by'} value={`${formatBytes(Math.abs(saved))} (${pct}%)`} />
+        <p className="line-clamp-3 text-sm leading-relaxed text-muted">{summary || (arr ? '' : 'No summary: this file did not come from a connected app.')}</p>
+        <div className="mt-auto flex flex-col gap-2 border-t border-separator pt-3">
+          <div className="grid grid-cols-2 gap-x-6">
+            <MediaColumn heading="Before" size={job.srcSize} m={media?.before} loaded={!!media} />
+            <MediaColumn heading="After" size={job.outSize} m={media?.after} loaded={!!media} />
+          </div>
+          <p className="text-xs text-muted">
+            {saved >= 0 ? 'Saved' : 'Larger by'} <span className="font-semibold text-foreground">{formatBytes(Math.abs(saved))} ({pct}%)</span>
+          </p>
         </div>
       </div>
     </div>
   )
 }
 
-function Size({ label, value }: { label: string; value: string }) {
+function bitrate(bps?: number) {
+  if (!bps || bps <= 0) return ''
+  return bps >= 1_000_000 ? `${(bps / 1_000_000).toFixed(1)} Mb/s` : `${Math.round(bps / 1000)} kb/s`
+}
+
+function channels(n?: number) {
+  if (!n) return ''
+  return ({ 1: '1.0', 2: '2.0', 6: '5.1', 7: '6.1', 8: '7.1' } as Record<number, string>)[n] ?? `${n}ch`
+}
+
+function videoText(m: MediaSummary) {
+  if (!m.videoCodec) return '—'
+  return [m.videoCodec.toUpperCase(), m.height ? `${m.height}p` : '', m.bitDepth && m.bitDepth > 8 ? `${m.bitDepth}-bit` : '', m.hdr ?? ''].filter(Boolean).join(' ')
+}
+
+function audioText(a: MediaSummary['audio'][number]) {
+  return [a.lang && a.lang !== 'und' ? a.lang.toUpperCase() : '', a.codec.toUpperCase(), channels(a.channels), bitrate(a.bitRate)].filter(Boolean).join(' ')
+}
+
+const MAX_AUDIO = 3
+
+// One side of the comparison: what the file held before the transcode, or what it holds now.
+function MediaColumn({ heading, size, m, loaded }: { heading: string; size: number; m?: MediaSummary | null; loaded: boolean }) {
+  const rows: [string, string][] = [['Size', formatBytes(size)]]
+  if (m) {
+    rows.push(['Container', m.container.toUpperCase() || '—'], ['Video', videoText(m)])
+    const vb = bitrate(m.videoBitRate) || bitrate(m.bitRate)
+    rows.push(['Bitrate', vb ? vb + (m.videoBitRate ? '' : ' overall') : '—'])
+    rows.push(['Subtitles', String(m.subtitles)])
+  } else {
+    rows.push(['Details', loaded ? 'No longer on disk' : 'Loading…'])
+  }
+  const audio = m?.audio ?? []
   return (
-    <div className="flex flex-col">
-      <span className="text-xs text-muted">{label}</span>
-      <span className="text-sm font-semibold">{value}</span>
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-xs font-semibold uppercase tracking-wide text-muted">{heading}</span>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted">{k}</dt>
+            <dd className="truncate font-medium" title={v}>{v}</dd>
+          </div>
+        ))}
+        {m && (
+          <>
+            <dt className="text-muted">Audio</dt>
+            <dd className="flex min-w-0 flex-col font-medium">
+              {audio.length === 0 && '—'}
+              {audio.slice(0, MAX_AUDIO).map((a, i) => (
+                <span key={i} className="truncate" title={audioText(a)}>{audioText(a)}</span>
+              ))}
+              {audio.length > MAX_AUDIO && <span className="text-muted">+{audio.length - MAX_AUDIO} more</span>}
+            </dd>
+          </>
+        )}
+      </dl>
     </div>
   )
+}
+
+// What a job's original and result hold, fetched when its slide first shows and kept after.
+const medias = new Map<number, Media>()
+function useMedia(id: number, active: boolean): Media | null {
+  const [media, setMedia] = useState<Media | null>(() => medias.get(id) ?? null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (!active || asked.current || medias.has(id)) return
+    asked.current = true
+    api<Media>('GET', `/manual/jobs/${id}/media`)
+      .then((r) => {
+        medias.set(id, r)
+        setMedia(r)
+      })
+      .catch(() => {})
+  }, [id, active])
+  return media ?? medias.get(id) ?? null
 }
 
 // The summary of a title, fetched when its slide first shows and kept after.

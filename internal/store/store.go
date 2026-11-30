@@ -109,6 +109,8 @@ var migrations = []string{
 	ALTER TABLE handled ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;`,
 	// What the Sonarr or Radarr that sent a download says about it (JSON, "" when unknown).
 	`ALTER TABLE manual_jobs ADD COLUMN arr TEXT NOT NULL DEFAULT '';`,
+	// What the source and the result of a job hold (JSON, "" when not recorded).
+	`ALTER TABLE manual_jobs ADD COLUMN media TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

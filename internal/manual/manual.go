@@ -599,6 +599,7 @@ func (m *Manager) run(ctx context.Context, id int64) {
 			return
 		}
 		j.OutPath, j.OutSize = dest, res.OutSize
+		m.recordMedia(id, res.SrcInfo, res.SrcSize, res.OutInfo, res.OutSize)
 		m.publishExternalSubs(id, j, dest, res.ExternalKeep)
 		note := ""
 		if j.Mode == ModeReplace && dest != j.SrcPath {
@@ -1021,4 +1022,70 @@ func (m *Manager) ClearFinished() (int64, error) {
 		}
 	}
 	return m.st.DeleteFinishedManualJobs()
+}
+
+// Media is what a finished job's original and result hold, for the dashboard. A side that could not
+// be read (the original is gone, or the file is not there any more) is nil.
+type Media struct {
+	Before *ffmpeg.Summary `json:"before"`
+	After  *ffmpeg.Summary `json:"after"`
+}
+
+func (m *Manager) recordMedia(id int64, src *ffmpeg.Info, srcSize int64, out *ffmpeg.Info, outSize int64) {
+	var md Media
+	if src != nil {
+		md.Before = src.Summarize(srcSize)
+	}
+	if out != nil {
+		md.After = out.Summarize(outSize)
+	}
+	if b, err := json.Marshal(md); err == nil {
+		if err := m.st.SetManualMedia(id, string(b)); err != nil {
+			log.Printf("manual job %d: could not keep the media details: %v", id, err)
+		}
+	}
+}
+
+// Media returns what a finished job's original and result hold. A job from before this was recorded is
+// probed now, from whatever of the two files still exists, and what was read is kept.
+func (m *Manager) Media(ctx context.Context, id int64) (*Media, error) {
+	j, err := m.st.GetManualJob(id)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := m.st.ManualMedia(id)
+	if err != nil {
+		return nil, err
+	}
+	var md Media
+	if stored != "" && json.Unmarshal([]byte(stored), &md) == nil && (md.Before != nil || md.After != nil) {
+		return &md, nil
+	}
+	if j.Status != store.JobDone {
+		return &md, nil
+	}
+	read := func(path string) *ffmpeg.Summary {
+		if path == "" {
+			return nil
+		}
+		st, err := os.Stat(path)
+		if err != nil || st.IsDir() {
+			return nil
+		}
+		info, err := m.tools.Probe(ctx, path)
+		if err != nil {
+			return nil
+		}
+		return info.Summarize(st.Size())
+	}
+	md.After = read(j.OutPath)
+	if j.SrcPath != j.OutPath { // an original that was replaced in place is gone
+		md.Before = read(j.SrcPath)
+	}
+	if md.Before != nil || md.After != nil {
+		if b, err := json.Marshal(md); err == nil {
+			_ = m.st.SetManualMedia(id, string(b))
+		}
+	}
+	return &md, nil
 }

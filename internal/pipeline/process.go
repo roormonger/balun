@@ -50,6 +50,8 @@ type Result struct {
 	AudioRemoved, SubsRemoved int
 	// ExternalKeep are the external subtitle files to copy beside the published result.
 	ExternalKeep []ExternalSub
+	// SrcInfo and OutInfo are what ffprobe found in the source and in the verified result.
+	SrcInfo, OutInfo *ffmpeg.Info
 }
 
 func (r Request) progress(f float64, stage string) {
@@ -312,6 +314,10 @@ func Process(ctx context.Context, tools *ffmpeg.Tools, req Request) (Result, err
 		return fail(errors.New("the result file is missing"))
 	}
 	res.OutSize = out.Size()
+	res.SrcInfo = info
+	if oi, err := tools.Probe(ctx, dst); err == nil {
+		res.OutInfo = oi
+	}
 	req.log(store.LevelInfo, "verify", "passed: duration, tracks, codec, size (%s, %s) and decode all check out",
 		humanBytes(res.OutSize), savedText(res.SrcSize, res.OutSize))
 	res.TempPath = dst

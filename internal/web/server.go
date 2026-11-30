@@ -132,6 +132,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/manual/jobs", s.enqueueManual)
 	mux.HandleFunc("POST /api/manual/scan", s.scanManual)
 	mux.HandleFunc("GET /api/manual/jobs/{id}/log", s.logManual)
+	mux.HandleFunc("GET /api/manual/jobs/{id}/media", s.mediaManual)
 	mux.HandleFunc("POST /api/manual/jobs/{id}/cancel", s.cancelManual)
 	mux.HandleFunc("POST /api/manual/jobs/{id}/retry", s.retryManual)
 	mux.HandleFunc("DELETE /api/manual/jobs/{id}", s.removeManual)

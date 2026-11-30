@@ -86,6 +86,23 @@ func (s *Server) logManual(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
+// mediaManual says what the original and the result of a finished job hold.
+func (s *Server) mediaManual(w http.ResponseWriter, r *http.Request) {
+	id, ok := jobID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad job id")
+		return
+	}
+	c, cancel := ctx(r)
+	defer cancel()
+	md, err := s.manual.Media(c, id)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, md)
+}
+
 func (s *Server) cancelManual(w http.ResponseWriter, r *http.Request) {
 	id, ok := jobID(r)
 	if !ok {

@@ -142,6 +142,22 @@ func (s *Store) SetManualArr(id int64, arr string) error {
 	return err
 }
 
+// ManualMedia returns what was recorded about the files of a job (JSON, "" when nothing was).
+func (s *Store) ManualMedia(id int64) (string, error) {
+	var m string
+	err := s.db.QueryRow(`SELECT media FROM manual_jobs WHERE id=?`, id).Scan(&m)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNoJob
+	}
+	return m, err
+}
+
+// SetManualMedia records what the source and the result of a job hold.
+func (s *Store) SetManualMedia(id int64, media string) error {
+	_, err := s.db.Exec(`UPDATE manual_jobs SET media=? WHERE id=?`, media, id)
+	return err
+}
+
 // DeleteFinishedManualJobs removes every job that is no longer queued or running and
 // returns how many were removed.
 func (s *Store) DeleteFinishedManualJobs() (int64, error) {
