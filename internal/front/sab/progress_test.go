@@ -126,7 +126,7 @@ func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalIsPassedOn(t *testing
 		switch {
 		case q.Get("name") == "delete":
 			mu.Lock()
-			deletes = append(deletes, q.Get("mode")+":"+q.Get("value"))
+			deletes = append(deletes, q.Get("mode")+":"+q.Get("value")+":"+q.Get("del_files"))
 			mu.Unlock()
 			_, _ = w.Write([]byte(`{"status":true}`))
 		case q.Get("mode") == "history":
@@ -200,7 +200,26 @@ func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalIsPassedOn(t *testing
 	call("mode=history&name=delete&del_files=1&value=pub,plain")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(deletes) != 2 || deletes[0] != "history:pub" || deletes[1] != "history:pub,plain" {
+	if len(deletes) != 2 || deletes[0] != "history:pub:1" || deletes[1] != "history:pub,plain:1" {
 		t.Fatalf("what the real SABnzbd was asked to delete: %v", deletes)
+	}
+
+	// The connected app clears a finished job without its files (del_files=0). When the download
+	// is one this app made results for, the files go too: the imported copy is the result.
+	// A request that also names a download this app did nothing for is left as it was asked.
+	mu.Unlock()
+	call("mode=history&name=delete&del_files=0&value=pub")
+	call("mode=history&name=delete&del_files=0&value=plain")
+	call("mode=history&name=delete&del_files=0&value=pub,plain")
+	call("mode=queue&name=delete&del_files=0&value=pub")
+	mu.Lock()
+	want := []string{"history:pub:1", "history:pub,plain:1", "history:pub:1", "history:plain:0", "history:pub,plain:0", "queue:pub:0"}
+	if len(deletes) != len(want) {
+		t.Fatalf("what the real SABnzbd was asked to delete: %v", deletes)
+	}
+	for i := range want {
+		if deletes[i] != want[i] {
+			t.Fatalf("delete %d: got %q, want %q (all: %v)", i, deletes[i], want[i], deletes)
+		}
 	}
 }

@@ -229,6 +229,17 @@ func (r *Reporter) Remove(kind, clientID, itemID string) bool {
 	return published && kind != "sab"
 }
 
+// HasResults says whether this app made results for a download that has finished: the
+// download's own files are then not needed any more, because what the connected app imported
+// is a separate copy in the output folder.
+func (r *Reporter) HasResults(kind, clientID, itemID string) bool {
+	if !r.On() {
+		return false
+	}
+	it := r.jobs.Item(kind, clientID, itemID)
+	return it.Known && it.Published
+}
+
 // QbitDone says whether a torrent has all its data and is in a state where the files can be read:
 // seeding in any form ("uploading", "stalledUP", "pausedUP", ...), but not being checked, moved
 // or broken.

@@ -191,6 +191,11 @@ func (d *Door) patchHistory(raw []byte, clientID string) []byte {
 // withoutOurs takes the downloads this app made results for out of a delete request: deleting the
 // results the connected app imported must not delete the real download. It returns the query to
 // send on, and whether anything is left to send.
+//
+// When a history delete is only for downloads this app made results for, it also asks SABnzbd to
+// delete their files. The connected app clears a finished job without its files, but the imported
+// copy is the result in the output folder, so the original files in the download folder would
+// stay forever. (A usenet download has nothing to seed.)
 func (d *Door) withoutOurs(q url.Values, clientID string) (url.Values, bool) {
 	mode := q.Get("mode")
 	if (mode != "history" && mode != "queue") || q.Get("name") != "delete" || q.Get("value") == "" {
@@ -198,24 +203,29 @@ func (d *Door) withoutOurs(q url.Values, clientID string) (url.Values, bool) {
 	}
 	var keep []string
 	handled := false
+	allOurs := true
 	for _, id := range strings.Split(q.Get("value"), ",") {
-		switch {
-		case id == "":
-		case id != "all" && d.rep.Remove("sab", clientID, id):
+		if id == "" {
+			continue
+		}
+		if id == "all" || !d.rep.HasResults("sab", clientID, id) {
+			allOurs = false
+		}
+		if id != "all" && d.rep.Remove("sab", clientID, id) {
 			handled = true
-		default:
+		} else {
 			keep = append(keep, id)
 		}
 	}
-	if !handled {
-		return q, true
-	}
 	if len(keep) == 0 {
-		return q, false
+		return q, !handled
 	}
 	out := url.Values{}
 	for k, v := range q {
-		out[k] = v
+		out[k] = append([]string(nil), v...)
+	}
+	if mode == "history" && allOurs && q.Get("del_files") != "1" {
+		out.Set("del_files", "1")
 	}
 	out.Set("value", strings.Join(keep, ","))
 	return out, true
