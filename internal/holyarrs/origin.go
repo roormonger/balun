@@ -29,6 +29,7 @@ type Origin struct {
 
 type viewItem struct {
 	Hash        string `json:"hash"`
+	LiveKey     string `json:"live_key"` // "<downloader id>:<download id>"; the hash is only filled in once a download is done
 	Name        string `json:"name"`
 	TitleID     int    `json:"title_id"`
 	Title       string `json:"title"`
@@ -61,7 +62,12 @@ func (c *Client) Origins(ctx context.Context) (map[string]*Origin, error) {
 	}
 	out := make(map[string]*Origin, len(v.Downloads))
 	for _, d := range v.Downloads {
-		if d.Hash == "" || d.TitleID == 0 {
+		id := d.Hash
+		if id == "" {
+			// A download that is not "done" yet (finished, queued, failed) has no hash, only its live key.
+			_, id, _ = strings.Cut(d.LiveKey, ":")
+		}
+		if id == "" || d.TitleID == 0 {
 			continue
 		}
 		o := &Origin{TitleID: d.TitleID, Kind: d.Kind, Title: d.Title, Year: d.Year, Version: d.Version,
@@ -76,7 +82,7 @@ func (c *Client) Origins(ctx context.Context) (map[string]*Origin, error) {
 			}
 			o.Episodes = append(o.Episodes, l)
 		}
-		out[strings.ToLower(d.Hash)] = o
+		out[strings.ToLower(id)] = o
 	}
 	return out, nil
 }
