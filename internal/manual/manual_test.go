@@ -567,3 +567,81 @@ func TestStartSweepsWhatAKilledRunLeftBehind(t *testing.T) {
 		t.Fatal("a finished result must stay")
 	}
 }
+
+// The original is the result of a file the profile skipped, and of a failed one when the profile lets
+// the original through: it is put in the output folder, so the download is complete there. A failure
+// the profile holds is not.
+func TestOriginalsGoToTheOutputFolder(t *testing.T) {
+	e := setup(t, true)
+	out := e.prof.Paths.OutputDir
+	dl := filepath.Join(e.root, "dl")
+
+	// transcode a sample once; its result is already in the wanted codec, so the profile skips it
+	first := testutil.MakeSampleVideo(t, e.tools.FFmpeg, filepath.Join(dl, "First.2024.1080p.WEB.x264-GRP"), "First.2024.1080p.WEB.x264-GRP.mkv")
+	if res, err := e.m.EnqueueAuto(manual.AutoRequest{Profile: e.prof, Path: filepath.Dir(first), ClientKind: "qbit", ClientID: "q", ItemID: "first", ItemName: "First", Category: "movies"}); err != nil || res.Queued != 1 {
+		t.Fatalf("first: %+v %v", res, err)
+	}
+	var hevc string
+	for _, j := range e.waitIdle(t) {
+		if j.Status != store.JobDone {
+			t.Fatalf("first job: %+v", j.ManualJob)
+		}
+		hevc = j.OutPath
+	}
+	skipDir := filepath.Join(dl, "Skip.2024")
+	if err := os.MkdirAll(skipDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(hevc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skipDir, "Skip.2024.mkv"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := e.m.EnqueueAuto(manual.AutoRequest{Profile: e.prof, Path: skipDir, ClientKind: "qbit", ClientID: "q", ItemID: "skip", ItemName: "Skip", Category: "movies"}); err != nil || res.Queued != 1 {
+		t.Fatalf("skip: %+v %v", res, err)
+	}
+	e.waitIdle(t)
+	it := e.m.Item("qbit", "q", "skip")
+	want := "Skip.2024/Skip.2024.mkv"
+	if !it.Published || it.Top != "Skip.2024" || len(it.Files) != 1 || it.Files[0] != want {
+		t.Fatalf("a skipped file's original is the result: %+v", it)
+	}
+	if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(want))); err != nil {
+		t.Fatalf("the original is not in the output folder: %v", err)
+	}
+
+	// a failed file with fail_open (the default): the original is passed on as the result
+	open := filepath.Join(dl, "Broken.Open")
+	os.MkdirAll(open, 0o755)
+	os.WriteFile(filepath.Join(open, "Broken.Open.mkv"), []byte("not a video"), 0o644)
+	if _, err := e.m.EnqueueAuto(manual.AutoRequest{Profile: e.prof, Path: open, ClientKind: "qbit", ClientID: "q", ItemID: "open", ItemName: "Open", Category: "movies"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitIdle(t)
+	it = e.m.Item("qbit", "q", "open")
+	if !it.Failed || !it.Published || len(it.Files) != 1 || it.Files[0] != "Broken.Open/Broken.Open.mkv" {
+		t.Fatalf("fail_open: %+v", it)
+	}
+	if _, err := os.Stat(filepath.Join(out, "Broken.Open", "Broken.Open.mkv")); err != nil {
+		t.Fatalf("fail_open: the original is not in the output folder: %v", err)
+	}
+
+	// a failed file the profile holds: nothing is published, and nothing is put in the output folder
+	closed := filepath.Join(dl, "Broken.Closed")
+	os.MkdirAll(closed, 0o755)
+	os.WriteFile(filepath.Join(closed, "Broken.Closed.mkv"), []byte("not a video"), 0o644)
+	p := e.prof
+	p.OnFailure = "fail_closed"
+	if _, err := e.m.EnqueueAuto(manual.AutoRequest{Profile: p, Path: closed, ClientKind: "qbit", ClientID: "q", ItemID: "closed", ItemName: "Closed", Category: "movies"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitIdle(t)
+	if it = e.m.Item("qbit", "q", "closed"); !it.Failed || it.Published {
+		t.Fatalf("fail_closed: %+v", it)
+	}
+	if _, err := os.Stat(filepath.Join(out, "Broken.Closed")); err == nil {
+		t.Error("fail_closed: a held download must not get its original put in the output folder")
+	}
+}

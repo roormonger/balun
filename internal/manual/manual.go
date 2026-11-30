@@ -811,9 +811,10 @@ func topOf(relDir string) string {
 
 const skippedExisting = "the output file already exists"
 
-// resultOf is the result file of a job that has one: a finished job's, or the file that was
-// already there when the job was skipped for that reason.
-func resultOf(j store.ManualJob) (string, bool) {
+// resultOf is the result file of a job that has one: a finished job's, the file that was
+// already there when the job was skipped for that reason, or the original put in the output folder
+// when the original is what the download is imported with (see usesOriginal).
+func (m *Manager) resultOf(j store.ManualJob) (string, bool) {
 	switch {
 	case j.Status == store.JobDone && j.OutPath != "":
 		return j.OutPath, true
@@ -826,14 +827,58 @@ func resultOf(j store.ManualJob) (string, bool) {
 				return p, true
 			}
 		}
+	case usesOriginal(j):
+		dst := filepath.Join(j.OutDir, filepath.FromSlash(j.RelDir), filepath.Base(j.SrcPath))
+		if err := linkOrCopy(j.SrcPath, dst); err != nil {
+			m.logf(j.ID, store.LevelWarn, "publish", "could not put the original in the output folder: %v", err)
+			return "", false
+		}
+		return dst, true
 	}
 	return "", false
+}
+
+// usesOriginal says whether the original file is this job's result: the profile skipped the file
+// (it needs no work), or the transcode failed and the profile lets the original through. The
+// original is then put in the output folder, so the connected app finds every file of the download
+// in the one place it was told about.
+func usesOriginal(j store.ManualJob) bool {
+	switch j.Status {
+	case store.JobSkipped:
+		return j.Note != skippedExisting
+	case store.JobFailed:
+		var prof config.Profile
+		if json.Unmarshal([]byte(j.ProfileJSON), &prof) != nil {
+			return false
+		}
+		prof.Upgrade()
+		return prof.OnFailure != "fail_closed"
+	}
+	return false
+}
+
+// linkOrCopy puts src at dst as a hardlink, or as a copy when a link cannot be made (another
+// drive or a read-only mount). A file already at dst is left as it is.
+func linkOrCopy(src, dst string) error {
+	if _, err := os.Stat(src); err != nil {
+		return err
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	return copyFile(src, dst)
 }
 
 // recordPublished notes, once every file of an automatic job's download has its result, where the
 // results are, so the connected apps can be pointed at them (even after the jobs are cleared).
 func (m *Manager) recordPublished(j store.ManualJob) {
-	if j.Origin != store.OriginAuto || (j.Status != store.JobDone && j.Status != store.JobSkipped) {
+	if j.Origin != store.OriginAuto || (j.Status != store.JobDone && j.Status != store.JobSkipped && j.Status != store.JobFailed) {
 		return
 	}
 	jobs, err := m.st.ListAutoJobs(j.ClientKind, j.ClientID, j.ItemID)
@@ -842,9 +887,9 @@ func (m *Manager) recordPublished(j store.ManualJob) {
 	}
 	pub := store.Published{OutDir: j.OutDir, Top: topOf(j.RelDir)}
 	for _, x := range jobs {
-		path, ok := resultOf(x)
+		path, ok := m.resultOf(x)
 		if !ok {
-			return // a file has no result (failed, cancelled, skipped, or still to do): the original stands
+			return // a file has no result (failed and held, cancelled, or still to do)
 		}
 		rel, err := filepath.Rel(x.OutDir, path)
 		if err != nil {
