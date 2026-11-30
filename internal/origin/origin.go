@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,11 +54,13 @@ type Resolver struct {
 	missed   map[string]time.Time // when no Sonarr or Radarr claimed one
 	posters  map[int]string       // HolyArrs title id -> where it serves the poster
 	logged   map[string]time.Time
+
+	overviews map[string]string // app/appId/mediaId -> summary
 }
 
 // NewResolver builds a resolver that reads the connected apps from cfg.
 func NewResolver(cfg *config.Service) *Resolver {
-	return &Resolver{cfg: cfg, found: map[string]*Origin{}, missed: map[string]time.Time{}, posters: map[int]string{}, logged: map[string]time.Time{}}
+	return &Resolver{cfg: cfg, found: map[string]*Origin{}, missed: map[string]time.Time{}, posters: map[int]string{}, logged: map[string]time.Time{}, overviews: map[string]string{}}
 }
 
 // Find returns the origin of a download, or nil when no connected app knows it.
@@ -192,6 +195,49 @@ func (r *Resolver) Poster(ctx context.Context, app, appID string, mediaID int) (
 		return c.Poster(ctx, mediaID)
 	}
 	return nil, "", errors.New("no such app")
+}
+
+// Overview returns the summary of a show or movie from the app that sent the download.
+func (r *Resolver) Overview(ctx context.Context, app, appID string, mediaID int) (string, error) {
+	key := app + "/" + appID + "/" + strconv.Itoa(mediaID)
+	r.mu.Lock()
+	s, ok := r.overviews[key]
+	r.mu.Unlock()
+	if ok {
+		return s, nil
+	}
+	var err error
+	switch app {
+	case "holyarrs":
+		h := r.cfg.Get().HolyArrs
+		var c *holyarrs.Client
+		if c, err = holyarrs.New(h.URL, h.APIKey); err != nil {
+			return "", errors.New("HolyArrs is not connected")
+		}
+		s, err = c.Overview(ctx, mediaID)
+	case "sonarr", "radarr":
+		a, found := r.cfg.Get().AppByID(app, appID)
+		if !found {
+			return "", errors.New("no such app")
+		}
+		var c *arr.Client
+		if c, err = arr.New(arr.Kind(app), a.URL, a.APIKey); err != nil {
+			return "", err
+		}
+		s, err = c.Overview(ctx, mediaID)
+	default:
+		return "", errors.New("no such app")
+	}
+	if err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	if len(r.overviews) > 5000 {
+		r.overviews = map[string]string{}
+	}
+	r.overviews[key] = s
+	r.mu.Unlock()
+	return s, nil
 }
 
 // problem logs that an app could not be asked, at most once every ten minutes per app. The caller

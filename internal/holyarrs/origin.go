@@ -99,6 +99,32 @@ func (c *Client) PosterPath(ctx context.Context, titleID int) (string, error) {
 	return t.Artwork[0], nil
 }
 
+// Overview returns the summary of a title ("" when HolyArrs keeps none).
+func (c *Client) Overview(ctx context.Context, titleID int) (string, error) {
+	status, body, err := c.get(ctx, "/titles/"+strconv.Itoa(titleID))
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("HolyArrs answered HTTP %d for title %d", status, titleID)
+	}
+	var t struct {
+		Overview    string `json:"overview"`
+		Summary     string `json:"summary"`
+		Description string `json:"description"`
+		Plot        string `json:"plot"`
+	}
+	if err := json.Unmarshal(body, &t); err != nil {
+		return "", fmt.Errorf("unexpected answer from HolyArrs for title %d", titleID)
+	}
+	for _, s := range []string{t.Overview, t.Summary, t.Description, t.Plot} {
+		if s != "" {
+			return s, nil
+		}
+	}
+	return "", nil
+}
+
 // Image fetches a picture HolyArrs serves under /api/v1/artwork/. Nothing else is fetched.
 func (c *Client) Image(ctx context.Context, path string) ([]byte, string, error) {
 	if !strings.HasPrefix(path, "/api/v1/artwork/") || strings.Contains(path, "..") {

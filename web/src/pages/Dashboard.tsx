@@ -2,6 +2,7 @@ import { Alert, Button, Card, toast } from '@heroui/react'
 import { useState } from 'react'
 import { api, errMsg, formatBytes, type ProfilesView, type StatsResponse } from '../api'
 import { JobBoard } from '../components/JobBoard'
+import { RecentTranscodes } from '../components/RecentTranscodes'
 import { usePoll } from '../usePoll'
 
 export default function Dashboard() {
@@ -9,7 +10,10 @@ export default function Dashboard() {
   return (
     <div className="flex flex-col gap-8">
       <h1 className="text-xl font-semibold">Dashboard</h1>
-      <StatCards />
+      <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <RecentTranscodes />
+        <StatCards />
+      </div>
       <JobBoard profiles={pv?.profiles ?? []} />
     </div>
   )
@@ -26,17 +30,20 @@ function StatCards() {
     { label: 'Subtitle tracks removed', value: n(data?.subsRemoved) },
   ]
   return (
-    <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
-      <JobsAtOnce />
-      {cards.map((c) => (
-        <Card key={c.label}>
-          <Card.Content className="flex flex-col gap-1">
-            <span className="text-sm text-muted">{c.label}</span>
-            <span className="text-3xl font-semibold">{c.value}</span>
-          </Card.Content>
-        </Card>
-      ))}
-    </div>
+    <Card className="h-full">
+      <Card.Content className="flex h-full min-h-[22rem] flex-col gap-4">
+        <span className="text-sm text-muted">Stats</span>
+        <div className="grid flex-1 grid-cols-2 content-between gap-x-4 gap-y-5">
+          <JobsAtOnce />
+          {cards.map((c) => (
+            <div key={c.label} className="flex flex-col gap-1">
+              <span className="text-sm text-muted">{c.label}</span>
+              <span className="text-3xl font-semibold">{c.value}</span>
+            </div>
+          ))}
+        </div>
+      </Card.Content>
+    </Card>
   )
 }
 
@@ -67,20 +74,18 @@ function JobsAtOnce() {
     </svg>
   )
   return (
-    <Card>
-      <Card.Content className="flex flex-col items-start gap-1">
-        <span className="text-sm text-muted">Jobs at once</span>
-        <span className="text-3xl font-semibold">{limit ?? '…'}</span>
-        <div className="flex gap-1">
-          <Button isIconOnly size="sm" variant="secondary" aria-label="Run one more job at once" isDisabled={busy || limit === undefined || limit >= MAX_JOBS} onPress={() => void change(1)}>
-            {chevron('m6 15 6-6 6 6')}
-          </Button>
-          <Button isIconOnly size="sm" variant="secondary" aria-label="Run one job fewer at once" isDisabled={busy || limit === undefined || limit <= MIN_JOBS} onPress={() => void change(-1)}>
-            {chevron('m6 9 6 6 6-6')}
-          </Button>
-        </div>
-      </Card.Content>
-    </Card>
+    <div className="flex flex-col items-start gap-1">
+      <span className="text-sm text-muted">Jobs at once</span>
+      <span className="text-3xl font-semibold">{limit ?? '…'}</span>
+      <div className="flex gap-1">
+        <Button isIconOnly size="sm" variant="secondary" aria-label="Run one more job at once" isDisabled={busy || limit === undefined || limit >= MAX_JOBS} onPress={() => void change(1)}>
+          {chevron('m6 15 6-6 6 6')}
+        </Button>
+        <Button isIconOnly size="sm" variant="secondary" aria-label="Run one job fewer at once" isDisabled={busy || limit === undefined || limit <= MIN_JOBS} onPress={() => void change(-1)}>
+          {chevron('m6 9 6 6 6-6')}
+        </Button>
+      </div>
+    </div>
   )
 }
 

@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/secrets/reveal-all", s.revealAllSecrets)
 	mux.HandleFunc("GET /api/jobs", s.jobs)
 	mux.HandleFunc("GET /api/poster/{app}/{id}/{media}", s.poster)
+	mux.HandleFunc("GET /api/overview/{app}/{id}/{media}", s.overview)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/clients", s.clients)
 	mux.HandleFunc("POST /api/clients/{kind}/test", s.testClient)
@@ -342,6 +343,23 @@ func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	_, _ = w.Write(b)
+}
+
+// overview passes on the summary of a show or movie from the app that sent the download.
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	media, err := strconv.Atoi(r.PathValue("media"))
+	if err != nil || media <= 0 {
+		writeErr(w, http.StatusNotFound, "no such title")
+		return
+	}
+	c, cancel := ctx(r)
+	defer cancel()
+	text, err := s.origins.Overview(c, r.PathValue("app"), r.PathValue("id"), media)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "no summary")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"overview": text})
 }
 
 // ---- request log -------------------------------------------------------
