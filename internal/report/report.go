@@ -207,9 +207,11 @@ func (r *Reporter) Results(kind, clientID, itemID string) (Decision, bool) {
 }
 
 // Remove handles the connected app asking to delete a download. If the download was transcoded,
-// its jobs are stopped and its results deleted, and it says the real download must be left alone
-// (true): the app is removing the results it imported, and the original keeps seeding. For any
-// other download it does only the cleanup and says false, so the delete goes on to the real client.
+// its jobs are stopped and its results deleted. For a torrent it then says the real download must be
+// left alone (true): the app is removing the results it imported, and the original keeps seeding.
+// A usenet download has nothing to seed, so the delete goes on to SABnzbd (false) and the finished
+// NZB is cleared there too. For any other download it does only the cleanup and says false, so the
+// delete goes on to the real client.
 func (r *Reporter) Remove(kind, clientID, itemID string) bool {
 	if !r.On() {
 		return false
@@ -224,7 +226,7 @@ func (r *Reporter) Remove(kind, clientID, itemID string) bool {
 	if published {
 		_ = r.st.Hide(kind, clientID, itemID)
 	}
-	return published
+	return published && kind != "sab"
 }
 
 // QbitDone says whether a torrent has all its data and is in a state where the files can be read:

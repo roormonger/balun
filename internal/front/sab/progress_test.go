@@ -118,7 +118,7 @@ func TestReportedProgressIncludesTheTranscode(t *testing.T) {
 	}
 }
 
-func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalKeepsTheOriginal(t *testing.T) {
+func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalIsPassedOn(t *testing.T) {
 	var mu sync.Mutex
 	var deletes []string
 	real := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -194,12 +194,13 @@ func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalKeepsTheOriginal(t *t
 		t.Fatalf("a download with nothing to report differently: %v", s)
 	}
 
-	// removing what was imported leaves the original; removing anything else is passed on
+	// removing what was imported goes on to SABnzbd too (a finished NZB has nothing to seed), and the
+	// app's results are gone from the listing either way
 	call("mode=history&name=delete&del_files=1&value=pub")
 	call("mode=history&name=delete&del_files=1&value=pub,plain")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(deletes) != 1 || deletes[0] != "history:plain" {
+	if len(deletes) != 2 || deletes[0] != "history:pub" || deletes[1] != "history:pub,plain" {
 		t.Fatalf("what the real SABnzbd was asked to delete: %v", deletes)
 	}
 }

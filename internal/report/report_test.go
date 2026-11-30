@@ -166,6 +166,15 @@ func TestAFinishedTranscodeIsReportedWithItsResultFolder(t *testing.T) {
 	}
 	_ = st
 
+	// usenet: the results are removed the same way, but the delete goes on to SABnzbd
+	jobs["s"] = report.Item{Known: true, Progress: 1, Published: true, OutDir: "/transcoded", Top: "Show.S01", Files: []string{"Show.S01/a.mkv"}}
+	if r.Remove("sab", "s", "s") {
+		t.Fatal("a finished NZB has nothing to seed: the delete must reach SABnzbd")
+	}
+	if d := r.Decide("sab", "s", "s", "tv-usenet", 1, true); d.Mode != report.Hide {
+		t.Fatalf("its results are still hidden once removed: %+v", d)
+	}
+
 	// something the app never made results for goes to the real client
 	if r.Remove("qbit", "q", "unknown") {
 		t.Fatal("an unknown download is the real client's to delete")
