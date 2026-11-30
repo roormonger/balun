@@ -155,7 +155,7 @@ func (s *Server) fillOrigins(r *http.Request, jobs []manual.Job) {
 	c, cancel := ctx(r)
 	defer cancel()
 	asked := 0
-	for i := range jobs {
+	for i := len(jobs) - 1; i >= 0; i-- { // newest first: old downloads the apps have forgotten must not use up the batch
 		j := &jobs[i]
 		if j.Arr != "" || j.Origin != store.OriginAuto || j.ItemID == "" || j.Status != store.JobDone {
 			continue
