@@ -72,7 +72,9 @@ function Panel({ title, note, action, children }: { title: string; note?: ReactN
   )
 }
 
-const listBox = 'flex flex-col divide-y divide-separator rounded-xl border border-separator bg-surface'
+const PAGE_SIZE = 50 // finished jobs per page
+
+const listBox ='flex flex-col divide-y divide-separator rounded-xl border border-separator bg-surface'
 
 // The active jobs, the queue and the finished jobs, with the buttons to add and manage them.
 export function JobBoard({ profiles }: { profiles: Profile[] }) {
@@ -81,6 +83,7 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
   const [modal, setModal] = useState({ open: false, key: 0 })
   const [busy, setBusy] = useState('')
   const [logJob, setLogJob] = useState<ManualJob | null>(null)
+  const [page, setPage] = useState(1)
 
   async function act(key: string, method: string, path: string) {
     setBusy(key)
@@ -108,6 +111,9 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
         ? { text: 'No profiles yet. Add one to choose which category to watch and transcode.', to: '/profiles', link: 'Go to Profiles' }
         : null
   const finished = jobs.filter((j) => j.status !== 'queued' && j.status !== 'running').sort((a, b) => b.finished - a.finished || b.id - a.id)
+  const pages = Math.max(1, Math.ceil(finished.length / PAGE_SIZE))
+  const current = Math.min(page, pages) // clearing or removing jobs can leave the page past the end
+  const shown = finished.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
 
   return (
     <>
@@ -245,7 +251,7 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
                 <Table.Column> </Table.Column>
               </Table.Header>
               <Table.Body renderEmptyState={() => <span className="text-muted">No completed jobs yet.</span>}>
-                {finished.map((j) => (
+                {shown.map((j) => (
                   <Table.Row key={j.id} id={String(j.id)}>
                     <Table.Cell>
                       <div className="flex items-start gap-3">
@@ -300,6 +306,24 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
             </Table.Content>
           </Table.ScrollContainer>
         </Table>
+        {pages > 1 && (
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm text-muted">
+              {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, finished.length)} of {finished.length}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" isDisabled={current <= 1} onPress={() => setPage(current - 1)}>
+                Previous
+              </Button>
+              <span className="text-sm text-muted">
+                Page {current} of {pages}
+              </span>
+              <Button size="sm" variant="secondary" isDisabled={current >= pages} onPress={() => setPage(current + 1)}>
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Panel>
 
       <JobLogModal job={logJob} onClose={() => setLogJob(null)} />
