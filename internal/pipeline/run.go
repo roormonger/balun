@@ -173,17 +173,28 @@ func runCapture(ctx context.Context, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if m := lastLines(errb.String(), 4); m != "" {
-			return errors.New(m)
-		}
-		return err
+	err := cmd.Run()
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if m := lastLines(errb.String(), 4); m != "" {
+	m := lastLines(dropMuxerTimestampNoise(errb.String()), 4)
+	if m != "" {
 		return errors.New(m) // a clean decode prints nothing
 	}
-	return nil
+	return err
+}
+
+// dropMuxerTimestampNoise removes the "non monotonically increasing dts" complaints that the
+// throwaway null muxer makes about the container's own timestamps (two frames rounded to the
+// same millisecond, typically at the very start). They say nothing about whether the streams
+// decode, and a stream copy keeps them exactly as the source had them.
+func dropMuxerTimestampNoise(s string) string {
+	var keep []string
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", ""), "\n") {
+		if strings.HasPrefix(l, "[null @") && strings.Contains(l, "non monotonically increasing dts") {
+			continue
+		}
+		keep = append(keep, l)
+	}
+	return strings.Join(keep, "\n")
 }
