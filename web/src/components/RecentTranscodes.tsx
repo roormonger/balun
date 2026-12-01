@@ -24,15 +24,20 @@ export function RecentTranscodes() {
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   const n = done.length
-  const at = n ? Math.min(index, n - 1) : 0
+  const at = n ? ((index % n) + n) % n : 0
 
   useEffect(() => {
     if (paused || n < 2) return
-    const id = setTimeout(() => setIndex((at + 1) % n), AUTO_MS)
+    const id = setTimeout(() => setIndex(at + 1), AUTO_MS)
     return () => clearTimeout(id)
   }, [paused, n, at])
 
-  const go = (i: number) => setIndex(n ? (i + n) % n : 0)
+  const go = (i: number) => setIndex(i)
+  // Each slide sits at its distance from the one on show, the nearest way round, so the gallery always
+  // moves on in the same direction and the last slide is followed by the first without sliding back.
+  // A slide only animates while it is next to the visible one; one that wraps round jumps unseen.
+  const half = Math.floor(n / 2)
+  const offset = (i: number) => ((((i - at + half) % n) + n) % n) - half
 
   return (
     <Card className="h-full" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
@@ -43,10 +48,19 @@ export function RecentTranscodes() {
         ) : (
           <>
             <div className="relative flex-1 overflow-hidden" aria-roledescription="carousel" aria-live={paused ? 'polite' : 'off'}>
-              <div className="flex h-full transition-transform duration-500 ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${at * 100}%)` }}>
-                {done.map((j, i) => (
-                  <Slide key={j.id} job={j} active={i === at} />
-                ))}
+              <div className="grid h-full">
+                {done.map((j, i) => {
+                  const o = offset(i)
+                  return (
+                    <div
+                      key={j.id}
+                      className={`[grid-area:1/1] motion-reduce:transition-none ${Math.abs(o) <= 1 ? 'transition-transform duration-500 ease-out' : ''}`}
+                      style={{ transform: `translateX(${o * 100}%)` }}
+                    >
+                      <Slide job={j} active={i === at} />
+                    </div>
+                  )
+                })}
               </div>
             </div>
             <div className="flex items-center justify-center gap-3" key={key}>
