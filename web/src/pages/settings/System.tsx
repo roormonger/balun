@@ -1,7 +1,7 @@
 import { Button, Card, Input, Label, Spinner, TextField, toast } from '@heroui/react'
 import { useState } from 'react'
 import { api, errMsg, type AuthStatus, type LogSettingsView, type SecretKeyStatus } from '../../api'
-import { Num } from '../../components/Form'
+import { Num, Section, Toggle } from '../../components/Form'
 import { usePoll } from '../../usePoll'
 import { ErrorAlert } from '../Dashboard'
 import { Health } from './Health'
@@ -295,6 +295,32 @@ function ProgressCard() {
   )
 }
 
+// Whether downloads nobody sent to Balun are processed.
+function ScopeCard() {
+  const { data, setData } = usePoll<{ onlyArrDownloads: boolean }>('/scope')
+  if (!data) return <Spinner />
+
+  async function set(on: boolean) {
+    try {
+      setData(await api<{ onlyArrDownloads: boolean }>('PUT', '/scope', { onlyArrDownloads: on }))
+      toast.success(on ? 'Only downloads an app sent are processed.' : 'Every finished download in a watched category is processed.')
+    } catch (e) {
+      toast.danger(errMsg(e))
+    }
+  }
+
+  return (
+    <Section title="Which downloads" description="Automatic processing looks at every finished download in a watched category.">
+      <Toggle
+        label="Only process downloads an app sent"
+        description="A finished download that HolyArrs, Sonarr or Radarr does not know is left alone, after waiting 10 minutes for the app to list it. Needs a connected app on the Connection tab."
+        on={data.onlyArrDownloads}
+        onChange={(v) => void set(v)}
+      />
+    </Section>
+  )
+}
+
 // Logs, the GUI's own security and the progress bar, then the health of the setup across the full width.
 export function System({ onAuthChange }: { onAuthChange: () => void }) {
   return (
@@ -303,6 +329,7 @@ export function System({ onAuthChange }: { onAuthChange: () => void }) {
         <LogsCard />
         <SecurityCard onAuthChange={onAuthChange} />
         <ProgressCard />
+        <ScopeCard />
       </div>
       <Health />
     </div>

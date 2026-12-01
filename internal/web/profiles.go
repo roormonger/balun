@@ -262,12 +262,34 @@ func (s *Server) putProgress(w http.ResponseWriter, r *http.Request) {
 	s.getProgress(w, r)
 }
 
+// Whether only the downloads a connected app sent are processed.
+func (s *Server) getScope(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"onlyArrDownloads": s.cfg.Engine().OnlyArrDownloads})
+}
+
+func (s *Server) putScope(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		OnlyArrDownloads bool `json:"onlyArrDownloads"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	e := s.cfg.Engine()
+	e.OnlyArrDownloads = f.OnlyArrDownloads
+	if err := s.cfg.SetEngine(e); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.getScope(w, r)
+}
+
 func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
 	var e config.Engine
 	if !readJSON(w, r, &e) {
 		return
 	}
-	e.WorkDir = s.cfg.Engine().WorkDir // the working folder is set by WORK_DIR, not from the GUI
+	e.WorkDir = s.cfg.Engine().WorkDir                   // the working folder is set by WORK_DIR, not from the GUI
+	e.OnlyArrDownloads = s.cfg.Engine().OnlyArrDownloads // it has its own card and endpoint
 	if err := s.cfg.SetEngine(e); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

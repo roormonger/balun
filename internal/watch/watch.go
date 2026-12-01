@@ -41,11 +41,37 @@ type Watcher struct {
 
 	mu      sync.Mutex
 	lastErr map[string]time.Time // when a problem with a download was last logged
+	waiting map[string]time.Time // when a download no app knew was first seen (see unclaimed)
+}
+
+// claimWait is how long a finished download that no connected app knows is waited for before it is
+// left alone: an app that sent it may be slow to list it, or briefly unreachable.
+const claimWait = 10 * time.Minute
+
+// unclaimed says whether a download is to be left alone because only downloads a connected app
+// sent are processed and no app knows this one. It keeps waiting (false) for claimWait first.
+func (w *Watcher) unclaimed(key string, found bool) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if found {
+		delete(w.waiting, key)
+		return false
+	}
+	since, ok := w.waiting[key]
+	if !ok {
+		w.waiting[key] = time.Now()
+		return false
+	}
+	if time.Since(since) < claimWait {
+		return false
+	}
+	delete(w.waiting, key)
+	return true
 }
 
 // New creates a watcher.
 func New(cfg *config.Service, st *store.Store, enq Enqueuer, q *backend.Provider, sab *sabbackend.Provider) *Watcher {
-	return &Watcher{cfg: cfg, st: st, enq: enq, q: q, sab: sab, Interval: 5 * time.Second, Origins: origin.NewResolver(cfg), lastErr: map[string]time.Time{}}
+	return &Watcher{cfg: cfg, st: st, enq: enq, q: q, sab: sab, Interval: 5 * time.Second, Origins: origin.NewResolver(cfg), lastErr: map[string]time.Time{}, waiting: map[string]time.Time{}}
 }
 
 // Start polls until ctx is cancelled.
@@ -166,9 +192,23 @@ func (w *Watcher) handle(ctx context.Context, kind, clientID, clientName, cat st
 		}
 		appPath, _ := pathmap.Map(rules, it.path)
 		key := fmt.Sprintf("item:%s:%s:%s", kind, clientID, it.id)
+		arrJSON := w.origin(ctx, it.id)
+		if w.cfg.Engine().OnlyArrDownloads {
+			claimed := arrJSON != ""
+			if w.unclaimed(key, claimed) {
+				log.Printf("watch: %q in %s finished; no connected app sent it, so it is left alone", it.name, clientName)
+				if err := w.st.MarkHandled(kind, clientID, it.id); err != nil {
+					w.problem("db", "could not save what was watched: %v", err)
+				}
+				continue
+			}
+			if !claimed {
+				continue // still waiting for an app to claim it
+			}
+		}
 		res, err := w.enq.EnqueueAuto(manual.AutoRequest{
 			Profile: prof, Path: appPath, ClientKind: kind, ClientID: clientID,
-			ItemID: it.id, ItemName: it.name, Category: cat, Arr: w.origin(ctx, it.id),
+			ItemID: it.id, ItemName: it.name, Category: cat, Arr: arrJSON,
 		})
 		if err != nil {
 			hint := ""

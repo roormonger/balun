@@ -228,6 +228,9 @@ type Engine struct {
 		DownloadShare float64 `json:"downloadShare"`
 	} `json:"progress"`
 	Queue Queue `json:"queue"`
+	// OnlyArrDownloads makes the watcher process only downloads that a connected app (HolyArrs,
+	// Sonarr or Radarr) sent. Anything else that finishes in a watched category is left alone.
+	OnlyArrDownloads bool `json:"onlyArrDownloads"`
 	// AutoProcess is how automatic processing was switched on for every profile before each profile
 	// had its own type; it is only read, to give profiles saved then their type.
 	AutoProcess bool `json:"autoProcess,omitempty"`

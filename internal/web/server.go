@@ -121,6 +121,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/queue", s.putQueue)
 	mux.HandleFunc("GET /api/progress", s.getProgress)
 	mux.HandleFunc("PUT /api/progress", s.putProgress)
+	mux.HandleFunc("GET /api/scope", s.getScope)
+	mux.HandleFunc("PUT /api/scope", s.putScope)
 	mux.HandleFunc("PUT /api/profiles/{id}/enabled", s.setProfileEnabled)
 	mux.HandleFunc("DELETE /api/profiles/{id}", s.deleteProfile)
 	mux.HandleFunc("PUT /api/engine", s.putEngine)

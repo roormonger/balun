@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	backend "balun/internal/backend/qbit"
 	sabbackend "balun/internal/backend/sab"
@@ -174,5 +175,40 @@ func turnOn(t *testing.T, cfg *config.Service) {
 		if _, err := cfg.SetProfileEnabled(p.ID, true); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestOnlyArrDownloadsLeavesUnclaimedOnesAlone(t *testing.T) {
+	fake := newFakeClient(t)
+	w, enq, cfg := setup(t, fake)
+	turnOn(t, cfg)
+	e := cfg.Engine()
+	e.OnlyArrDownloads = true
+	if err := cfg.SetEngine(e); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	fake.set(torrent("old", "stalledUP", 1))
+	w.Poll(ctx) // the first look only notes what is finished
+	fake.set(torrent("old", "stalledUP", 1), torrent("stray", "uploading", 1))
+	w.Poll(ctx)
+	w.Poll(ctx)
+	if len(enq.reqs) != 0 {
+		t.Fatalf("no app knows it: it waits and is not queued yet: %v", enq.reqs)
+	}
+	// once the wait is over it is left alone for good
+	w.mu.Lock()
+	for k := range w.waiting {
+		w.waiting[k] = time.Now().Add(-2 * claimWait)
+	}
+	w.mu.Unlock()
+	w.Poll(ctx)
+	e.OnlyArrDownloads = false
+	if err := cfg.SetEngine(e); err != nil {
+		t.Fatal(err)
+	}
+	w.Poll(ctx)
+	if len(enq.reqs) != 0 {
+		t.Fatalf("it was given up on, so it stays unprocessed: %v", enq.reqs)
 	}
 }
