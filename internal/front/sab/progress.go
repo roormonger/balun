@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	backend "balun/internal/backend/sab"
 	"balun/internal/report"
@@ -32,6 +33,22 @@ func decode(raw []byte) (map[string]any, bool) {
 	var m map[string]any
 	return m, dec.Decode(&m) == nil
 }
+
+// heldSlot is a queue entry shown for a download that is being transcoded, kept so it can be shown
+// again when the real listing is missing for a moment.
+type heldSlot struct {
+	slot map[string]any
+	seen time.Time
+}
+
+const (
+	// afterTranscode is how long a download stays in the queue after its transcode ends. The app reads the
+	// queue and the history in two requests; a download that moves from one to the other between them
+	// must not be missing from both, or the app takes it as removed and forgets it.
+	afterTranscode = 20 * time.Second
+	// listingOutage is how long a transcoding download is kept in the queue while SABnzbd cannot be listed.
+	listingOutage = 10 * time.Minute
+)
 
 // patchQueue rewrites the progress of the downloads in SABnzbd's queue, and adds the finished
 // downloads whose transcode is not done yet, as downloads that are almost there. It returns the
@@ -79,6 +96,16 @@ func (d *Door) patchQueue(ctx context.Context, cl *backend.Client, raw []byte, c
 	// Finished downloads that are still being transcoded stay in the queue.
 	added := 0
 	seen := map[string]bool{}
+	listed := true
+	now := time.Now()
+	inQueue := map[string]bool{}
+	for _, s := range slots {
+		if slot, _ := s.(map[string]any); slot != nil {
+			if id, _ := slot["nzo_id"].(string); id != "" {
+				inQueue[id] = true
+			}
+		}
+	}
 	for _, p := range d.cfg.ActiveProfiles() {
 		cat := p.SabCategory
 		if cat == "" || seen[cat] {
@@ -87,6 +114,7 @@ func (d *Door) patchQueue(ctx context.Context, cl *backend.Client, raw []byte, c
 		seen[cat] = true
 		jobs, err := cl.JobsInCategory(ctx, cat)
 		if err != nil {
+			listed = false
 			continue
 		}
 		for _, j := range jobs {
@@ -98,14 +126,33 @@ func (d *Door) patchQueue(ctx context.Context, cl *backend.Client, raw []byte, c
 				continue
 			}
 			mb := float64(j.Size) / (1 << 20)
-			slots = append(slots, map[string]any{
+			slot := map[string]any{
 				"nzo_id": j.ID, "filename": j.Name, "cat": cat, "status": "Downloading", "priority": "Normal",
 				"percentage": strconv.Itoa(int(math.Round(dec.Progress * 100))),
 				"mb":         fmt.Sprintf("%.2f", mb), "mbleft": fmt.Sprintf("%.2f", mb*(1-dec.Progress)),
 				"timeleft": "0:00:00", "index": len(slots),
-			})
+			}
+			slots = append(slots, slot)
+			inQueue[j.ID] = true
+			d.hold(clientID, j.ID, slot, now)
 			added++
 		}
+	}
+	// A download shown a moment ago that is not listed now: keep showing it while it is still being
+	// transcoded and SABnzbd could not be listed, or just after its transcode ended.
+	for _, id := range d.heldIDs(clientID) {
+		if inQueue[id] {
+			continue
+		}
+		slot, ok := d.keep(clientID, id, now, listed, func(cat string) report.Mode {
+			return d.rep.Decide("sab", clientID, id, cat, 1, true).Mode
+		})
+		if !ok {
+			continue
+		}
+		slot["index"] = len(slots)
+		slots = append(slots, slot)
+		added++
 	}
 	if added > 0 {
 		changed = true
@@ -228,5 +275,61 @@ func (d *Door) withoutOurs(q url.Values, clientID string) (url.Values, bool) {
 		out.Set("del_files", "1")
 	}
 	out.Set("value", strings.Join(keep, ","))
+	return out, true
+}
+
+func (d *Door) heldKey(clientID, id string) string { return clientID + "|" + id }
+
+func (d *Door) hold(clientID, id string, slot map[string]any, now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.held == nil {
+		d.held = map[string]heldSlot{}
+	}
+	d.held[d.heldKey(clientID, id)] = heldSlot{slot: slot, seen: now}
+}
+
+// heldIDs lists the downloads of a client that were shown in the queue.
+func (d *Door) heldIDs(clientID string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var ids []string
+	prefix := clientID + "|"
+	for k := range d.held {
+		if strings.HasPrefix(k, prefix) {
+			ids = append(ids, strings.TrimPrefix(k, prefix))
+		}
+	}
+	return ids
+}
+
+// keep says whether a remembered queue entry is still shown, and forgets it when it is not.
+// A download the app has removed (hidden) is never kept.
+func (d *Door) keep(clientID, id string, now time.Time, listed bool, modeOf func(cat string) report.Mode) (map[string]any, bool) {
+	d.mu.Lock()
+	h, ok := d.held[d.heldKey(clientID, id)]
+	d.mu.Unlock()
+	if !ok {
+		return nil, false
+	}
+	age := now.Sub(h.seen)
+	cat, _ := h.slot["cat"].(string)
+	mode := modeOf(cat)
+	show := mode != report.Hide && mode != report.Failed
+	if listed {
+		show = show && age < afterTranscode
+	} else {
+		show = show && age < listingOutage && mode == report.Processing
+	}
+	if !show {
+		d.mu.Lock()
+		delete(d.held, d.heldKey(clientID, id))
+		d.mu.Unlock()
+		return nil, false
+	}
+	out := make(map[string]any, len(h.slot))
+	for k, v := range h.slot {
+		out[k] = v
+	}
 	return out, true
 }

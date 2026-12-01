@@ -223,3 +223,91 @@ func TestFinishedTranscodeIsReportedWithItsFolderAndRemovalIsPassedOn(t *testing
 		}
 	}
 }
+
+// A download that is being transcoded must never be missing from both the queue and the history:
+// the connected app takes that as "removed outside" and forgets it.
+func TestTranscodingDownloadIsNeverMissingFromQueueAndHistory(t *testing.T) {
+	var mu sync.Mutex
+	listingFails := false
+	real := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		failing := listingFails
+		mu.Unlock()
+		q := r.URL.Query()
+		if failing && q.Get("limit") == "500" { // how Balun lists a category
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		switch q.Get("mode") {
+		case "queue":
+			_, _ = w.Write([]byte(`{"queue":{"noofslots":0,"noofslots_total":0,"slots":[]}}`))
+		case "history":
+			_, _ = w.Write([]byte(`{"history":{"noofslots":1,"slots":[
+				{"nzo_id":"enc","name":"Transcoding","category":"tv-usenet","status":"Completed","bytes":1048576000,"storage":"/dl/enc"}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"version":"4.3.2"}`))
+		}
+	}))
+	defer real.Close()
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg, _ := config.Load(st)
+	cfg.Update(func(s *config.Settings) {
+		s.PutSab(config.Sab{URL: real.URL, APIKey: "real"})
+		s.EmulatedSab = config.EmulatedSab{APIKey: holyKey}
+	})
+	p := config.DefaultProfile()
+	p.Name, p.SabCategory, p.Mode = "TV", "tv-usenet", config.ModeAuto
+	cfg.SaveProfile(p)
+
+	state := jobs{"enc": {Known: true, Active: true, Progress: 0.9}}
+	door := front.New(cfg, backend.NewProvider(cfg), st)
+	door.SetReporter(report.New(cfg, st, state))
+	srv := httptest.NewServer(door)
+	defer srv.Close()
+
+	count := func(mode, key string) int {
+		t.Helper()
+		resp, err := http.Get(srv.URL + "/api?output=json&apikey=" + holyKey + "&mode=" + mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var m map[string]map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("not JSON: %s", raw)
+		}
+		return len(m[key]["slots"].([]any))
+	}
+	if count("queue", "queue") != 1 || count("history", "history") != 0 {
+		t.Fatal("being transcoded: in the queue, not in the history")
+	}
+
+	// SABnzbd cannot be listed for a moment: it stays in the queue.
+	mu.Lock()
+	listingFails = true
+	mu.Unlock()
+	if count("queue", "queue") != 1 {
+		t.Fatal("a download being transcoded dropped out of the queue when the listing failed")
+	}
+	mu.Lock()
+	listingFails = false
+	mu.Unlock()
+
+	// The transcode ends between the app's history request and its queue request.
+	if count("history", "history") != 0 {
+		t.Fatal("still being transcoded")
+	}
+	state["enc"] = report.Item{Known: true, Published: true, OutDir: "/out", Top: "enc", Progress: 1}
+	if count("queue", "queue") != 1 {
+		t.Fatal("a download that just finished its transcode was in neither the queue nor the history")
+	}
+	if count("history", "history") != 1 {
+		t.Fatal("a finished transcode is in the history")
+	}
+}

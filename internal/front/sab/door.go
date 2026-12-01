@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	backend "balun/internal/backend/sab"
@@ -34,6 +35,9 @@ type Door struct {
 	prov *backend.Provider
 	st   *store.Store
 	rep  *report.Reporter
+
+	mu   sync.Mutex
+	held map[string]heldSlot // queue entries shown for downloads being transcoded, by client and id
 }
 
 // SetReporter makes the door report progress that includes the transcode (see package report).

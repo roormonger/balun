@@ -1,11 +1,10 @@
 import { Button, Chip, ProgressBar, Spinner, Table, toast } from '@heroui/react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { api, errMsg, formatBytes, type Job, type JobsResponse, type ManualJob, type ManualJobsResponse, type ManualStatus, type Profile, parseArr } from '../api'
+import { api, errMsg, formatBytes, type Job, type JobsResponse, type ManualJob, type ManualJobsResponse, type ManualStatus, parseArr } from '../api'
 import { ErrorAlert } from '../pages/Dashboard'
 import { usePoll } from '../usePoll'
 import { JobLogModal } from './JobLogModal'
-import { ManualJobModal } from './ManualJobModal'
 import { Poster } from './Poster'
 
 const statusColor: Record<ManualStatus, 'default' | 'accent' | 'success' | 'warning' | 'danger'> = {
@@ -77,10 +76,10 @@ const PAGE_SIZE = 50 // finished jobs per page
 const listBox ='flex flex-col divide-y divide-separator rounded-xl border border-separator bg-surface'
 
 // The active jobs, the queue and the finished jobs, with the buttons to add and manage them.
-export function JobBoard({ profiles }: { profiles: Profile[] }) {
+// queuedAt changes whenever manual jobs were queued from the dashboard, so the lists are read again at once.
+export function JobBoard({ queuedAt }: { queuedAt: number }) {
   const { data, error, setData, reload } = usePoll<ManualJobsResponse>('/manual/jobs', 2000)
   const { data: dl } = usePoll<JobsResponse>('/jobs', 3000)
-  const [modal, setModal] = useState({ open: false, key: 0 })
   const [busy, setBusy] = useState('')
   const [logJob, setLogJob] = useState<ManualJob | null>(null)
   const [page, setPage] = useState(1)
@@ -95,6 +94,10 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
       setBusy('')
     }
   }
+
+  useEffect(() => {
+    if (queuedAt) void reload()
+  }, [queuedAt, reload])
 
   if (!data) return error ? <ErrorAlert text={error} /> : <Spinner />
 
@@ -121,13 +124,7 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
         <Panel
           title="Active jobs"
           note={`${active.length} of ${data.limit} slot${data.limit === 1 ? '' : 's'} in use.`}
-          action={
-            <Button isDisabled={profiles.length === 0} onPress={() => setModal((m) => ({ open: true, key: m.key + 1 }))}>
-              Add manual jobs
-            </Button>
-          }
         >
-          {profiles.length === 0 && <p className="text-sm text-muted">Add a profile first: a manual job needs one to know how to transcode.</p>}
           <div className={listBox}>
             {active.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted">Nothing is being processed.</p>}
             {active.map((j) => (
@@ -327,13 +324,6 @@ export function JobBoard({ profiles }: { profiles: Profile[] }) {
       </Panel>
 
       <JobLogModal job={logJob} onClose={() => setLogJob(null)} />
-      <ManualJobModal
-        isOpen={modal.open}
-        onClose={() => setModal((m) => ({ ...m, open: false }))}
-        profiles={profiles}
-        formKey={modal.key}
-        onQueued={() => void reload()}
-      />
     </>
   )
 }
