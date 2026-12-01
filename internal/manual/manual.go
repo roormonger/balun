@@ -615,6 +615,8 @@ func (m *Manager) run(ctx context.Context, id int64) {
 		if err := m.st.AddStats(map[string]int64{
 			store.StatFiles: 1, store.StatBytesSaved: res.SrcSize - res.OutSize,
 			store.StatAudioRemoved: int64(res.AudioRemoved), store.StatSubsRemoved: int64(res.SubsRemoved),
+			store.StatTorrents: b2i(j.ClientKind == "qbit"), store.StatNZBs: b2i(j.ClientKind == "sab"),
+			store.StatMovies: b2i(TitleKind(j.Arr) == "movie"), store.StatShows: b2i(TitleKind(j.Arr) == "show"),
 		}); err != nil {
 			log.Printf("manual job %d: could not add to the totals: %v", id, err)
 		}
@@ -1088,4 +1090,30 @@ func (m *Manager) Media(ctx context.Context, id int64) (*Media, error) {
 		}
 	}
 	return &md, nil
+}
+
+func b2i(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// TitleKind says whether what an app reported about a job (its Arr JSON) is a "movie" or a "show"
+// ("" when unknown).
+func TitleKind(arrJSON string) string {
+	var o struct {
+		App  string `json:"app"`
+		Kind string `json:"kind"`
+	}
+	if arrJSON == "" || json.Unmarshal([]byte(arrJSON), &o) != nil {
+		return ""
+	}
+	switch {
+	case o.Kind == "movie" || o.App == "radarr":
+		return "movie"
+	case o.Kind == "show" || o.App == "sonarr":
+		return "show"
+	}
+	return ""
 }

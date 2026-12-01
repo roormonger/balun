@@ -6,6 +6,10 @@ const (
 	StatBytesSaved   = "bytes_saved"   // source size minus result size, summed (negative when results are larger)
 	StatAudioRemoved = "audio_removed" // audio tracks left out of results
 	StatSubsRemoved  = "subs_removed"  // subtitle tracks left out of results
+	StatMovies       = "movies"        // files that were a movie
+	StatShows        = "shows"         // files that were a TV episode
+	StatTorrents     = "torrents"      // files that came from a torrent client
+	StatNZBs         = "nzbs"          // files that came from a Usenet client
 )
 
 // AddStats adds to the named totals, all or none.

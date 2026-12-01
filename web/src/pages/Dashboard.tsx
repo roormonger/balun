@@ -23,25 +23,33 @@ export default function Dashboard() {
 function StatCards() {
   const { data } = usePoll<StatsResponse>('/stats', 5000)
   const n = (v: number | undefined) => (v === undefined ? '…' : v.toLocaleString())
-  const cards = [
-    { label: 'Files processed', value: n(data?.files) },
-    { label: 'Space saved', value: data ? (data.bytesSaved < 0 ? '−' : '') + formatBytes(Math.abs(data.bytesSaved)) : '…' },
-    { label: 'Audio tracks removed', value: n(data?.audioRemoved) },
-    { label: 'Subtitle tracks removed', value: n(data?.subsRemoved) },
+  const rows: [string, string][] = [
+    ['Files processed', n(data?.files)],
+    ['Space saved', data ? (data.bytesSaved < 0 ? '−' : '') + formatBytes(Math.abs(data.bytesSaved)) : '…'],
+    ['Movies', n(data?.movies)],
+    ['TV episodes', n(data?.shows)],
+    ['From torrents', n(data?.torrents)],
+    ['From Usenet', n(data?.nzbs)],
+    ['Audio tracks removed', n(data?.audioRemoved)],
+    ['Subtitle tracks removed', n(data?.subsRemoved)],
   ]
   return (
     <Card className="h-full">
       <Card.Content className="flex h-full min-h-[22rem] flex-col gap-4">
-        <span className="text-sm text-muted">Stats</span>
-        <div className="grid flex-1 grid-cols-2 content-between gap-x-4 gap-y-5">
+        <span className="text-sm text-muted">Controls</span>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-5">
           <JobsAtOnce />
-          {cards.map((c) => (
-            <div key={c.label} className="flex flex-col gap-1">
-              <span className="text-sm text-muted">{c.label}</span>
-              <span className="text-3xl font-semibold">{c.value}</span>
+        </div>
+        <div className="border-t border-separator" role="separator" />
+        <span className="text-sm text-muted">Stats</span>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-muted">{k}</dt>
+              <dd className="text-right font-semibold">{v}</dd>
             </div>
           ))}
-        </div>
+        </dl>
       </Card.Content>
     </Card>
   )

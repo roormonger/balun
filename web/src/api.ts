@@ -387,6 +387,10 @@ export interface StatsResponse {
   bytesSaved: number
   audioRemoved: number
   subsRemoved: number
+  movies: number
+  shows: number
+  torrents: number
+  nzbs: number
 }
 
 export interface ManualJobsResponse {

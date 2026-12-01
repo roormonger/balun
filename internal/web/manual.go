@@ -162,6 +162,10 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		"bytesSaved":   t[store.StatBytesSaved],
 		"audioRemoved": t[store.StatAudioRemoved],
 		"subsRemoved":  t[store.StatSubsRemoved],
+		"movies":       t[store.StatMovies],
+		"shows":        t[store.StatShows],
+		"torrents":     t[store.StatTorrents],
+		"nzbs":         t[store.StatNZBs],
 	})
 }
 
@@ -184,6 +188,13 @@ func (s *Server) fillOrigins(r *http.Request, jobs []manual.Job) {
 			if b, err := json.Marshal(o); err == nil {
 				j.Arr = string(b)
 				_ = s.st.SetManualArr(j.ID, j.Arr)
+				// The totals counted this file when it finished, before its title was known.
+				switch manual.TitleKind(j.Arr) {
+				case "movie":
+					_ = s.st.AddStats(map[string]int64{store.StatMovies: 1})
+				case "show":
+					_ = s.st.AddStats(map[string]int64{store.StatShows: 1})
+				}
 			}
 		}
 	}
