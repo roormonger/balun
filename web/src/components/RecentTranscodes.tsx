@@ -91,21 +91,22 @@ function Slide({ job, active }: { job: ManualJob; active: boolean }) {
   const pct = job.srcSize > 0 ? Math.round((Math.abs(saved) / job.srcSize) * 100) : 0
   return (
     <div className="flex h-full w-full shrink-0 gap-5 pr-1" aria-hidden={!active}>
-      <Poster arr={arr} width={170} />
+      <div className="flex w-[170px] shrink-0 flex-col items-center gap-2">
+        <Poster arr={arr} width={170} />
+        <div className="flex flex-col items-center leading-tight">
+          <span className="text-xs text-muted">{saved >= 0 ? 'Saved' : 'Larger by'}</span>
+          <span className="text-sm font-semibold">{formatBytes(Math.abs(saved))} ({pct}%)</span>
+        </div>
+      </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div>
           <h2 className="truncate text-xl font-semibold" title={title}>{title}</h2>
           <p className="text-sm text-muted">{[arr?.year, arr?.episodes?.length ? arr.episodes.slice(0, 2).join(', ') + (arr.episodes.length > 2 ? '…' : '') : ''].filter(Boolean).join(' · ') || ' '}</p>
         </div>
         <p className="line-clamp-3 text-sm leading-relaxed text-muted">{summary || (arr ? '' : 'No summary: this file did not come from a connected app.')}</p>
-        <div className="mt-auto flex flex-col gap-2 border-t border-separator pt-3">
-          <div className="grid grid-cols-2 gap-x-6">
-            <MediaColumn heading="Before" size={job.srcSize} m={media?.before} loaded={!!media} />
-            <MediaColumn heading="After" size={job.outSize} m={media?.after} loaded={!!media} />
-          </div>
-          <p className="text-xs text-muted">
-            {saved >= 0 ? 'Saved' : 'Larger by'} <span className="font-semibold text-foreground">{formatBytes(Math.abs(saved))} ({pct}%)</span>
-          </p>
+        <div className="mt-auto grid grid-cols-2 gap-x-6 border-t border-separator pt-3">
+          <MediaColumn heading="Before" size={job.srcSize} m={media?.before} loaded={!!media} />
+          <MediaColumn heading="After" size={job.outSize} m={media?.after} loaded={!!media} />
         </div>
       </div>
     </div>

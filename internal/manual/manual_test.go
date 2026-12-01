@@ -645,3 +645,32 @@ func TestOriginalsGoToTheOutputFolder(t *testing.T) {
 		t.Error("fail_closed: a held download must not get its original put in the output folder")
 	}
 }
+
+// What the result holds is recorded when the job finishes, so it is still known after the result has
+// been moved away (an app imports it into its library).
+func TestMediaOfResultIsKeptAfterItMoves(t *testing.T) {
+	e := setup(t, true)
+	src := testutil.MakeSampleVideo(t, e.tools.FFmpeg, filepath.Join(e.root, "lib"), "Movie.2024.1080p.x264-GRP.mkv")
+	out := filepath.Join(e.root, "out")
+	if _, err := e.m.Enqueue(manual.EnqueueRequest{Paths: []string{src}, ProfileID: e.prof.ID, Mode: manual.ModeOutput, OutDir: filepath.ToSlash(out)}); err != nil {
+		t.Fatal(err)
+	}
+	jobs := e.waitIdle(t)
+	j := jobs[len(jobs)-1]
+	if j.Status != store.JobDone {
+		t.Fatalf("%s %s", j.Status, j.Note)
+	}
+	if err := os.Remove(j.OutPath); err != nil { // the result is gone from where it was published
+		t.Fatal(err)
+	}
+	md, err := e.m.Media(context.Background(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md.After == nil || md.After.VideoCodec == "" || md.After.Size != j.OutSize {
+		t.Fatalf("the result's details were not kept: %+v", md.After)
+	}
+	if md.Before == nil || md.Before.VideoCodec == "" {
+		t.Fatalf("the original's details were not kept: %+v", md.Before)
+	}
+}
