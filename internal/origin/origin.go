@@ -56,6 +56,7 @@ type Resolver struct {
 	logged   map[string]time.Time
 
 	overviews map[string]string // app/appId/mediaId -> summary
+	disk      *diskCache        // posters and summaries kept across restarts (nil: not kept)
 }
 
 // NewResolver builds a resolver that reads the connected apps from cfg.
@@ -159,8 +160,23 @@ func (r *Resolver) findArr(ctx context.Context, downloadID string) *Origin {
 	return nil
 }
 
-// Poster returns the poster of a show or movie from the app that sent the download.
+// Poster returns the poster of a show or movie from the app that sent the download. A poster is
+// fetched once and kept on disk.
 func (r *Resolver) Poster(ctx context.Context, app, appID string, mediaID int) ([]byte, string, error) {
+	key := "poster/" + app + "/" + appID + "/" + strconv.Itoa(mediaID)
+	if b, ct, ok := r.disk.get(key, ".poster"); ok {
+		return b, ct, nil
+	}
+	return r.disk.do(key, func() ([]byte, string, error) {
+		b, ct, err := r.fetchPoster(ctx, app, appID, mediaID)
+		if err == nil {
+			r.disk.put(key, ".poster", b, ct)
+		}
+		return b, ct, err
+	})
+}
+
+func (r *Resolver) fetchPoster(ctx context.Context, app, appID string, mediaID int) ([]byte, string, error) {
 	switch app {
 	case "holyarrs":
 		h := r.cfg.Get().HolyArrs
@@ -206,6 +222,12 @@ func (r *Resolver) Overview(ctx context.Context, app, appID string, mediaID int)
 	if ok {
 		return s, nil
 	}
+	if b, _, ok := r.disk.get("overview/"+key, ".text"); ok {
+		r.mu.Lock()
+		r.overviews[key] = string(b)
+		r.mu.Unlock()
+		return string(b), nil
+	}
 	var err error
 	switch app {
 	case "holyarrs":
@@ -237,6 +259,7 @@ func (r *Resolver) Overview(ctx context.Context, app, appID string, mediaID int)
 	}
 	r.overviews[key] = s
 	r.mu.Unlock()
+	r.disk.put("overview/"+key, ".text", []byte(s), "")
 	return s, nil
 }
 

@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"time"
 
 	"balun/internal/config"
 	"balun/internal/store"
@@ -17,6 +18,16 @@ type logSettingsView struct {
 func (s *Server) buildLogSettings() (logSettingsView, error) {
 	stats, err := s.st.JobEventStats()
 	return logSettingsView{Settings: s.cfg.Logs(), Defaults: config.DefaultLogs(), Stats: stats}, err
+}
+
+// pruneArtCache drops the cached posters and summaries not used within the logs' age limit, as the
+// logs are purged (30 days when the logs have no age limit).
+func (s *Server) pruneArtCache() {
+	age := 30 * 24 * time.Hour
+	if d := s.cfg.Logs().MaxAgeDays; d > 0 {
+		age = time.Duration(d) * 24 * time.Hour
+	}
+	s.origins.PruneCache(age)
 }
 
 func (s *Server) getLogSettings(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +50,7 @@ func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := s.manual.PurgeLogs()
+	s.pruneArtCache()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "saved, but the purge failed: "+err.Error())
 		return
@@ -55,6 +67,7 @@ func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 // purgeLogs applies the saved rules now.
 func (s *Server) purgeLogs(w http.ResponseWriter, r *http.Request) {
 	n, err := s.manual.PurgeLogs()
+	s.pruneArtCache()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

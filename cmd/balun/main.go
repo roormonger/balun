@@ -78,6 +78,13 @@ func main() {
 
 	runCtx, stopRun := context.WithCancel(context.Background())
 	defer stopRun()
+	// Posters and summaries are kept with the logs' age limit (30 days unused when there is none).
+	gui.Origins().SetCache(runCtx, filepath.Join(dataDir, "cache"), func() time.Duration {
+		if d := cfg.Logs().MaxAgeDays; d > 0 {
+			return time.Duration(d) * 24 * time.Hour
+		}
+		return 30 * 24 * time.Hour
+	})
 	if err := gui.Start(runCtx); err != nil {
 		log.Fatalf("job queue: %v", err)
 	}
