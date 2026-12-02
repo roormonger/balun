@@ -1,7 +1,7 @@
-import { Button, Chip, ProgressBar, Spinner, Table, toast } from '@heroui/react'
+import { Button, Chip, Spinner, Table, toast } from '@heroui/react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { api, errMsg, formatBytes, type Job, type JobsResponse, type ManualJob, type ManualJobsResponse, type ManualStatus, parseArr } from '../api'
+import { api, errMsg, formatBytes, type ArrOrigin, type Job, type JobsResponse, type ManualJob, type ManualJobsResponse, type ManualStatus, parseArr } from '../api'
 import { ErrorAlert } from '../pages/Dashboard'
 import { usePoll } from '../usePoll'
 import { JobLogModal } from './JobLogModal'
@@ -72,6 +72,7 @@ function Panel({ title, note, action, children }: { title: string; note?: ReactN
 }
 
 const PAGE_SIZE = 50 // finished jobs per page
+const LIVE_PAGE_SIZE = 20 // active and waiting jobs per page
 
 const listBox ='flex flex-col divide-y divide-separator rounded-xl border border-separator bg-surface'
 
@@ -120,108 +121,18 @@ export function JobBoard({ queuedAt }: { queuedAt: number }) {
 
   return (
     <>
-      <div className="grid items-start gap-8 lg:grid-cols-2">
-        <Panel
-          title="Active jobs"
-          note={`${active.length} of ${data.limit} slot${data.limit === 1 ? '' : 's'} in use.`}
-        >
-          <div className={listBox}>
-            {active.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted">Nothing is being processed.</p>}
-            {active.map((j) => (
-              <div key={j.id} className="flex flex-col gap-2 px-4 py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <Poster arr={parseArr(j.arr)} />
-                    <div className="min-w-0">
-                      <div className="font-medium break-all">{baseName(j.srcPath)}</div>
-                      <div className="text-xs break-all text-muted">
-                        {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 gap-1">
-                    <Button size="sm" variant="ghost" onPress={() => setLogJob(j)}>
-                      Log
-                    </Button>
-                    <Button size="sm" variant="secondary" isPending={busy === `c${j.id}`} onPress={() => act(`c${j.id}`, 'POST', `/manual/jobs/${j.id}/cancel`)}>
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-                <ProgressBar aria-label={`${baseName(j.srcPath)} progress`} size="sm" value={j.progress * 100}>
-                  <ProgressBar.Output />
-                  <ProgressBar.Track>
-                    <ProgressBar.Fill />
-                  </ProgressBar.Track>
-                </ProgressBar>
-                <span className="text-xs text-muted">{j.stage === 'encoding' && j.headline ? j.headline : (stageText[j.stage] ?? j.stage)}</span>
-              </div>
-            ))}
-          </div>
-        </Panel>
-
-        <Panel
-          title="Queue"
-          note={
-            queue.length + downloading.length === 0
-              ? 'Nothing is waiting.'
-              : `${downloading.length} downloading, ${queue.length} waiting to be transcoded.`
-          }
-        >
-          {setup && (
-            <p className="text-sm text-muted">
-              {setup.text}{' '}
-              <Link className="text-accent underline" to={setup.to}>
-                {setup.link}
-              </Link>
-              .
-            </p>
-          )}
-          {dl?.error && <ErrorAlert text={`Could not read a download client: ${dl.error}`} />}
-          <div className={listBox}>
-            {queue.length + downloading.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted">The queue is empty.</p>}
-            {queue.map((j, i) => (
-              <div key={j.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="w-5 shrink-0 text-right text-sm text-muted">{i + 1}</span>
-                  <Poster arr={parseArr(j.arr)} />
-                  <div className="min-w-0">
-                    <div className="font-medium break-all">{baseName(j.srcPath)}</div>
-                    <div className="text-xs break-all text-muted">
-                      Waiting for a free slot · {origin(j)} · {j.profileName} · {j.mode === 'replace' ? 'replaces the original' : `→ ${j.outDir}`}
-                    </div>
-                  </div>
-                </div>
-                <Button size="sm" variant="secondary" isPending={busy === `c${j.id}`} onPress={() => act(`c${j.id}`, 'POST', `/manual/jobs/${j.id}/cancel`)}>
-                  Cancel
-                </Button>
-              </div>
-            ))}
-            {downloading.map((t) => (
-              <div key={t.clientId + t.hash} className="flex flex-col gap-1.5 px-4 py-3">
-                <div className="flex min-w-0 items-start gap-3">
-                  <Poster arr={t.arr} />
-                  <div className="min-w-0">
-                    <div className="font-medium break-all">{t.name}</div>
-                    <div className="text-xs text-muted">
-                      Downloading in {t.clientName || (t.client === 'sab' ? 'SABnzbd' : 'qBittorrent')} · {t.profile} · {formatBytes(t.size)}
-                    </div>
-                  </div>
-                </div>
-                <ProgressBar aria-label={`${t.name} progress`} size="sm" value={t.progress * 100}>
-                  <ProgressBar.Output />
-                  <ProgressBar.Track>
-                    <ProgressBar.Fill />
-                  </ProgressBar.Track>
-                </ProgressBar>
-                <span className="text-xs text-muted">
-                  {t.reported !== null ? `Sonarr and Radarr are told ${Math.round(t.reported * 100)}%: the download, then the transcode` : 'Sonarr and Radarr see the real progress'}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Panel>
-      </div>
+      <LiveJobs
+        running={active}
+        queued={queue}
+        downloading={downloading}
+        downloads={dl?.jobs ?? []}
+        limit={data.limit}
+        setup={setup}
+        dlError={dl?.error}
+        busy={busy}
+        onCancel={(j) => act(`c${j.id}`, 'POST', `/manual/jobs/${j.id}/cancel`)}
+        onLog={setLogJob}
+      />
 
       <Panel
         title="Completed jobs"
@@ -325,5 +236,171 @@ export function JobBoard({ queuedAt }: { queuedAt: number }) {
 
       <JobLogModal job={logJob} onClose={() => setLogJob(null)} />
     </>
+  )
+}
+
+type Setup = { text: string; to: string; link: string } | null
+
+// One row of the list of jobs under way: a download coming in, or a transcode that is running or waits.
+interface LiveRow {
+  key: string
+  active: boolean
+  title: string
+  sub: string
+  arr: ArrOrigin | null
+  download: number // the part of the whole bar the download fills (0..1)
+  transcode: number // the part the transcode fills (0..1)
+  seen: number | null // what Sonarr and Radarr are told (0..1), when this is a download they follow
+  seenNote: string
+  manual?: ManualJob
+}
+
+const pct = (f: number) => `${Math.floor(Math.min(1, Math.max(0, f)) * 100)}%`
+
+// The jobs under way in one list: the ones being downloaded or transcoded first, on a tinted ground, then
+// the ones waiting for a free slot. Each shows one bar for the whole job (the download, then the transcode)
+// and, right under it, a thinner bar for what Sonarr and Radarr are told.
+function LiveJobs({
+  running, queued, downloading, downloads, limit, setup, dlError, busy, onCancel, onLog,
+}: {
+  running: ManualJob[]
+  queued: ManualJob[]
+  downloading: Job[]
+  downloads: Job[]
+  limit: number
+  setup: Setup
+  dlError?: string
+  busy: string
+  onCancel: (j: ManualJob) => void
+  onLog: (j: ManualJob) => void
+}) {
+  const { data: prog } = usePoll<{ downloadShare: number }>('/progress', 30000)
+  const share = prog?.downloadShare ?? 0.9
+  const [page, setPage] = useState(1)
+
+  const followed = (j: ManualJob) =>
+    j.origin === 'auto' ? downloads.find((t) => t.client === j.clientKind && t.clientId === j.clientId && t.hash === j.itemId) : undefined
+  const fromManual = (j: ManualJob, active: boolean): LiveRow => {
+    const t = followed(j)
+    return {
+      key: `m${j.id}`,
+      active,
+      title: baseName(j.srcPath),
+      sub: active
+        ? (j.stage === 'encoding' && j.headline ? j.headline : (stageText[j.stage] ?? j.stage))
+        : `Waiting for a free slot · ${origin(j)} · ${j.profileName}`,
+      arr: parseArr(j.arr),
+      download: t ? share : 0,
+      transcode: t ? j.progress * (1 - share) : j.progress,
+      seen: t ? (t.reported ?? t.progress) : null,
+      seenNote: t && t.reported === null ? 'real progress' : '',
+      manual: j,
+    }
+  }
+  const rows: LiveRow[] = [
+    ...running.map((j) => fromManual(j, true)),
+    ...downloading.map((t): LiveRow => ({
+      key: `d${t.clientId}${t.hash}`,
+      active: true,
+      title: t.name,
+      sub: `Downloading in ${t.clientName || (t.client === 'sab' ? 'SABnzbd' : 'qBittorrent')} · ${t.profile} · ${formatBytes(t.size)}`,
+      arr: t.arr ?? null,
+      download: t.progress * (t.reported === null ? 1 : share),
+      transcode: 0,
+      seen: t.reported ?? t.progress,
+      seenNote: t.reported === null ? 'real progress' : '',
+    })),
+    ...queued.map((j) => fromManual(j, false)),
+  ]
+  const pages = Math.max(1, Math.ceil(rows.length / LIVE_PAGE_SIZE))
+  const current = Math.min(page, pages)
+  const shown = rows.slice((current - 1) * LIVE_PAGE_SIZE, current * LIVE_PAGE_SIZE)
+  const activeCount = rows.filter((r) => r.active).length
+
+  return (
+    <Panel
+      title="Jobs"
+      note={rows.length === 0 ? 'Nothing is under way.' : `${running.length} of ${limit} slot${limit === 1 ? '' : 's'} in use · ${downloading.length} downloading · ${queued.length} waiting.`}
+    >
+      {setup && (
+        <p className="text-sm text-muted">
+          {setup.text}{' '}
+          <Link className="text-accent underline" to={setup.to}>
+            {setup.link}
+          </Link>
+          .
+        </p>
+      )}
+      {dlError && <ErrorAlert text={`Could not read a download client: ${dlError}`} />}
+      <div className={listBox}>
+        {rows.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted">Nothing is being downloaded or processed, and the queue is empty.</p>}
+        {shown.map((r) => (
+          <div key={r.key} className={`flex flex-col gap-2 px-4 py-3 ${r.active ? 'border-l-4 border-l-accent bg-accent/10' : ''}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <Poster arr={r.arr} />
+                <div className="min-w-0">
+                  <div className="font-medium break-all">{r.title}</div>
+                  <div className="text-xs break-all text-muted">{r.sub}</div>
+                </div>
+              </div>
+              {r.manual && (
+                <div className="flex shrink-0 gap-1">
+                  {r.active && (
+                    <Button size="sm" variant="ghost" onPress={() => onLog(r.manual!)}>
+                      Log
+                    </Button>
+                  )}
+                  <Button size="sm" variant="secondary" isPending={busy === `c${r.manual.id}`} onPress={() => onCancel(r.manual!)}>
+                    Cancel
+                  </Button>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-col" aria-label={`${r.title} progress`}>
+              <div className="flex h-2.5 overflow-hidden rounded-t-full bg-default" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((r.download + r.transcode) * 100)}>
+                <div className="h-full bg-accent transition-[width]" style={{ width: pct(r.download) }} />
+                <div className="h-full bg-success transition-[width]" style={{ width: pct(r.transcode) }} />
+              </div>
+              {r.seen !== null && (
+                <div className="h-1.5 overflow-hidden rounded-b-full bg-default/60" role="progressbar" aria-label="Progress Sonarr and Radarr see" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(r.seen * 100)}>
+                  <div className="h-full bg-warning transition-[width]" style={{ width: pct(r.seen) }} />
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 text-xs text-muted">
+              <span>
+                <span className="mr-1 inline-block size-2 rounded-full bg-accent" /> download
+                <span className="mr-1 ml-3 inline-block size-2 rounded-full bg-success" /> transcode · {pct(r.download + r.transcode)}
+              </span>
+              {r.seen !== null && (
+                <span>
+                  <span className="mr-1 inline-block size-2 rounded-full bg-warning" /> Sonarr and Radarr see {pct(r.seen)}
+                  {r.seenNote && ` (${r.seenNote})`}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      {pages > 1 && (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm text-muted">
+            {(current - 1) * LIVE_PAGE_SIZE + 1}–{Math.min(current * LIVE_PAGE_SIZE, rows.length)} of {rows.length} ({activeCount} active)
+          </span>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" isDisabled={current <= 1} onPress={() => setPage(current - 1)}>
+              Previous
+            </Button>
+            <span className="text-sm text-muted">
+              Page {current} of {pages}
+            </span>
+            <Button size="sm" variant="secondary" isDisabled={current >= pages} onPress={() => setPage(current + 1)}>
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
+    </Panel>
   )
 }
