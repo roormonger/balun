@@ -74,6 +74,38 @@ function Panel({ title, note, action, children }: { title: string; note?: ReactN
 const PAGE_SIZE = 50 // finished jobs per page
 const LIVE_PAGE_SIZE = 20 // active and waiting jobs per page
 
+// The filters of the completed jobs. Filters of one group widen the list (torrent or nzb); the groups narrow it.
+const filterGroups: { name: string; filters: { id: string; label: string; test: (j: ManualJob) => boolean }[] }[] = [
+  {
+    name: 'Source',
+    filters: [
+      { id: 'torrent', label: 'Torrent', test: (j) => j.clientKind === 'qbit' },
+      { id: 'nzb', label: 'NZB', test: (j) => j.clientKind === 'sab' },
+    ],
+  },
+  {
+    name: 'Kind',
+    filters: [
+      { id: 'movie', label: 'Movie', test: (j) => titleKind(j) === 'movie' },
+      { id: 'show', label: 'Show', test: (j) => titleKind(j) === 'show' },
+    ],
+  },
+  {
+    name: 'Size',
+    filters: [
+      { id: 'smaller', label: 'Smaller', test: (j) => j.status === 'done' && j.outSize > 0 && j.outSize < j.srcSize },
+      { id: 'larger', label: 'Larger', test: (j) => j.status === 'done' && j.outSize > j.srcSize },
+    ],
+  },
+  { name: 'Status', filters: [{ id: 'failed', label: 'Failed', test: (j) => j.status === 'failed' }] },
+]
+
+function titleKind(j: ManualJob): 'movie' | 'show' | '' {
+  const a = parseArr(j.arr)
+  if (!a) return ''
+  return a.kind === 'movie' || a.app === 'radarr' ? 'movie' : a.kind === 'show' || a.app === 'sonarr' ? 'show' : ''
+}
+
 const listBox ='flex flex-col divide-y divide-separator rounded-xl border border-separator bg-surface'
 
 // The active jobs, the queue and the finished jobs, with the buttons to add and manage them.
@@ -84,6 +116,7 @@ export function JobBoard({ queuedAt }: { queuedAt: number }) {
   const [busy, setBusy] = useState('')
   const [logJob, setLogJob] = useState<ManualJob | null>(null)
   const [page, setPage] = useState(1)
+  const [picked, setPicked] = useState<string[]>([])
 
   async function act(key: string, method: string, path: string) {
     setBusy(key)
@@ -114,7 +147,8 @@ export function JobBoard({ queuedAt }: { queuedAt: number }) {
       : dl && dl.profiles === 0
         ? { text: 'No profiles yet. Add one to choose which category to watch and transcode.', to: '/profiles', link: 'Go to Profiles' }
         : null
-  const finished = jobs.filter((j) => j.status !== 'queued' && j.status !== 'running').sort((a, b) => b.finished - a.finished || b.id - a.id)
+  const allFinished = jobs.filter((j) => j.status !== 'queued' && j.status !== 'running').sort((a, b) => b.finished - a.finished || b.id - a.id)
+  const finished = allFinished.filter((j) => filterGroups.every((g) => !g.filters.some((f) => picked.includes(f.id)) || g.filters.some((f) => picked.includes(f.id) && f.test(j))))
   const pages = Math.max(1, Math.ceil(finished.length / PAGE_SIZE))
   const current = Math.min(page, pages) // clearing or removing jobs can leave the page past the end
   const shown = finished.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
@@ -136,15 +170,43 @@ export function JobBoard({ queuedAt }: { queuedAt: number }) {
 
       <Panel
         title="Completed jobs"
-        note="Finished, skipped, failed and cancelled jobs, newest first."
+        note={picked.length ? `${finished.length} of ${allFinished.length} jobs match, newest first.` : 'Finished, skipped, failed and cancelled jobs, newest first.'}
         action={
-          finished.length > 0 && (
+          allFinished.length > 0 && (
             <Button variant="secondary" isPending={busy === 'clear'} onPress={() => act('clear', 'POST', '/manual/clear')}>
               Clear completed
             </Button>
           )
         }
       >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {filterGroups.map((g) => (
+            <div key={g.name} className="flex items-center gap-1" role="group" aria-label={g.name}>
+              {g.filters.map((f) => {
+                const on = picked.includes(f.id)
+                return (
+                  <Button
+                    key={f.id}
+                    size="sm"
+                    variant={on ? 'primary' : 'secondary'}
+                    aria-pressed={on}
+                    onPress={() => {
+                      setPicked(on ? picked.filter((x) => x !== f.id) : [...picked, f.id])
+                      setPage(1)
+                    }}
+                  >
+                    {f.label}
+                  </Button>
+                )
+              })}
+            </div>
+          ))}
+          {picked.length > 0 && (
+            <Button size="sm" variant="ghost" onPress={() => { setPicked([]); setPage(1) }}>
+              Reset filters
+            </Button>
+          )}
+        </div>
         <Table>
           <Table.ScrollContainer>
             <Table.Content aria-label="Completed jobs" className="min-w-[960px]">
@@ -158,7 +220,7 @@ export function JobBoard({ queuedAt }: { queuedAt: number }) {
                 <Table.Column>Finished</Table.Column>
                 <Table.Column> </Table.Column>
               </Table.Header>
-              <Table.Body renderEmptyState={() => <span className="text-muted">No completed jobs yet.</span>}>
+              <Table.Body renderEmptyState={() => <span className="text-muted">{allFinished.length ? 'No completed jobs match the filters.' : 'No completed jobs yet.'}</span>}>
                 {shown.map((j) => (
                   <Table.Row key={j.id} id={String(j.id)}>
                     <Table.Cell>
@@ -248,8 +310,8 @@ interface LiveRow {
   title: string
   sub: string
   arr: ArrOrigin | null
-  download: number // the part of the whole bar the download fills (0..1)
-  transcode: number // the part the transcode fills (0..1)
+  download: number | null // how much of the download is in (0..1); null for a job that has no download (a manual one)
+  transcode: number // how much of the transcode is done (0..1)
   seen: number | null // what Sonarr and Radarr are told (0..1), when this is a download they follow
   seenNote: string
   manual?: ManualJob
@@ -257,9 +319,29 @@ interface LiveRow {
 
 const pct = (f: number) => `${Math.floor(Math.min(1, Math.max(0, f)) * 100)}%`
 
+function BarLabel({ label, value, note }: { label: string; value: number; note?: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-2 text-xs text-muted">
+      <span>
+        {label}
+        {note && ` (${note})`}
+      </span>
+      <span className="font-medium text-foreground">{pct(value)}</span>
+    </div>
+  )
+}
+
+function Track({ value, color, label }: { value: number; color: string; label: string }) {
+  return (
+    <div className="h-2 overflow-hidden rounded-full bg-default" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(Math.min(1, Math.max(0, value)) * 100)}>
+      <div className={`h-full rounded-full transition-[width] ${color}`} style={{ width: pct(value) }} />
+    </div>
+  )
+}
+
 // The jobs under way in one list: the ones being downloaded or transcoded first, on a tinted ground, then
-// the ones waiting for a free slot. Each shows one bar for the whole job (the download, then the transcode)
-// and, right under it, a thinner bar for what Sonarr and Radarr are told.
+// the ones waiting for a free slot. Each shows the job's bar split in two halves (the download, then the
+// transcode) and, under it, a bar for what the indexer apps (Sonarr and Radarr) are told.
 function LiveJobs({
   running, queued, downloading, downloads, limit, setup, dlError, busy, onCancel, onLog,
 }: {
@@ -274,8 +356,6 @@ function LiveJobs({
   onCancel: (j: ManualJob) => void
   onLog: (j: ManualJob) => void
 }) {
-  const { data: prog } = usePoll<{ downloadShare: number }>('/progress', 30000)
-  const share = prog?.downloadShare ?? 0.9
   const [page, setPage] = useState(1)
 
   const followed = (j: ManualJob) =>
@@ -290,8 +370,8 @@ function LiveJobs({
         ? (j.stage === 'encoding' && j.headline ? j.headline : (stageText[j.stage] ?? j.stage))
         : `Waiting for a free slot · ${origin(j)} · ${j.profileName}`,
       arr: parseArr(j.arr),
-      download: t ? share : 0,
-      transcode: t ? j.progress * (1 - share) : j.progress,
+      download: t ? 1 : null,
+      transcode: j.progress,
       seen: t ? (t.reported ?? t.progress) : null,
       seenNote: t && t.reported === null ? 'real progress' : '',
       manual: j,
@@ -305,7 +385,7 @@ function LiveJobs({
       title: t.name,
       sub: `Downloading in ${t.clientName || (t.client === 'sab' ? 'SABnzbd' : 'qBittorrent')} · ${t.profile} · ${formatBytes(t.size)}`,
       arr: t.arr ?? null,
-      download: t.progress * (t.reported === null ? 1 : share),
+      download: t.progress,
       transcode: 0,
       seen: t.reported ?? t.progress,
       seenNote: t.reported === null ? 'real progress' : '',
@@ -357,27 +437,19 @@ function LiveJobs({
                 </div>
               )}
             </div>
-            <div className="flex flex-col" aria-label={`${r.title} progress`}>
-              <div className="flex h-2.5 overflow-hidden rounded-t-full bg-default" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((r.download + r.transcode) * 100)}>
-                <div className="h-full bg-accent transition-[width]" style={{ width: pct(r.download) }} />
-                <div className="h-full bg-success transition-[width]" style={{ width: pct(r.transcode) }} />
+            <div className="flex flex-col gap-1" aria-label={`${r.title} progress`}>
+              {/* The job's own progress: the download fills the left half, the transcode the right half. */}
+              <div className={`grid gap-x-1.5 ${r.download === null ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                {r.download !== null && <BarLabel label="Downloading" value={r.download} />}
+                <BarLabel label="Transcoding" value={r.transcode} />
+                {r.download !== null && <Track value={r.download} color="bg-accent" label="Download progress" />}
+                <Track value={r.transcode} color="bg-success" label="Transcode progress" />
               </div>
               {r.seen !== null && (
-                <div className="h-1.5 overflow-hidden rounded-b-full bg-default/60" role="progressbar" aria-label="Progress Sonarr and Radarr see" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(r.seen * 100)}>
-                  <div className="h-full bg-warning transition-[width]" style={{ width: pct(r.seen) }} />
+                <div className="mt-1 flex flex-col gap-1">
+                  <Track value={r.seen} color="bg-warning" label="Indexer progress" />
+                  <BarLabel label="Indexer progress" value={r.seen} note={r.seenNote} />
                 </div>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-x-4 text-xs text-muted">
-              <span>
-                <span className="mr-1 inline-block size-2 rounded-full bg-accent" /> download
-                <span className="mr-1 ml-3 inline-block size-2 rounded-full bg-success" /> transcode · {pct(r.download + r.transcode)}
-              </span>
-              {r.seen !== null && (
-                <span>
-                  <span className="mr-1 inline-block size-2 rounded-full bg-warning" /> Sonarr and Radarr see {pct(r.seen)}
-                  {r.seenNote && ` (${r.seenNote})`}
-                </span>
               )}
             </div>
           </div>

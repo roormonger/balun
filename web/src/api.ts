@@ -341,6 +341,7 @@ export interface ArrOrigin {
   appId: string
   appName: string
   mediaId: number
+  kind?: 'movie' | 'show'
   title: string
   year?: number
   season?: number
