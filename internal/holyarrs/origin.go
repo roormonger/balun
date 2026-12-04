@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Origin is what HolyArrs says a download is for: the title (show or movie) and, for a show,
@@ -83,6 +84,53 @@ func (c *Client) Origins(ctx context.Context) (map[string]*Origin, error) {
 			o.Episodes = append(o.Episodes, l)
 		}
 		out[strings.ToLower(id)] = o
+	}
+	return out, nil
+}
+
+// Imported is one file HolyArrs put in its library: the path it took it from, as HolyArrs sees
+// it, and when.
+type Imported struct {
+	Source string
+	At     time.Time
+}
+
+// Placed returns the files of HolyArrs' newest imports that are in the library. Only a file that
+// was placed counts: skipped and refused ones are left out.
+func (c *Client) Placed(ctx context.Context) ([]Imported, error) {
+	status, body, err := c.getUpTo(ctx, "/imports?limit=200", 32<<20)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("HolyArrs answered HTTP %d when listing imports", status)
+	}
+	var v struct {
+		Imports []struct {
+			CreatedAt time.Time
+			UpdatedAt time.Time
+			Result    []struct {
+				Source   string `json:"source_file"`
+				Outcome  string `json:"outcome"`
+				PlacedBy string `json:"placed_by"`
+			}
+		} `json:"imports"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, fmt.Errorf("unexpected answer from HolyArrs when listing imports")
+	}
+	var out []Imported
+	for _, i := range v.Imports {
+		at := i.UpdatedAt
+		if at.IsZero() {
+			at = i.CreatedAt
+		}
+		for _, r := range i.Result {
+			// copy, hardlink and move each leave the library with a file of its own.
+			if r.Outcome == "placed" && (r.PlacedBy == "copy" || r.PlacedBy == "hardlink" || r.PlacedBy == "move") {
+				out = append(out, Imported{Source: r.Source, At: at})
+			}
+		}
 	}
 	return out, nil
 }

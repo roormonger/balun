@@ -14,6 +14,7 @@ import (
 
 	backend "balun/internal/backend/qbit"
 	sabbackend "balun/internal/backend/sab"
+	"balun/internal/cleanup"
 	"balun/internal/config"
 	front "balun/internal/front/qbit"
 	sabfront "balun/internal/front/sab"
@@ -93,6 +94,8 @@ func main() {
 	wt := watch.New(cfg, st, gui.Manager(), prov, sabProv)
 	wt.Origins = gui.Origins()
 	wt.Start(runCtx)
+	// Transcoded files that were imported are removed from the output folder (when switched on).
+	cleanup.New(cfg, st, gui.Origins()).Start(runCtx)
 
 	qbitDoor := front.New(cfg, prov, st)
 	sabDoor := sabfront.New(cfg, sabProv, st)

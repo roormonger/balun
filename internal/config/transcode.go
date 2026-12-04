@@ -231,6 +231,9 @@ type Engine struct {
 	// OnlyArrDownloads makes the watcher process only downloads that a connected app (HolyArrs,
 	// Sonarr or Radarr) sent. Anything else that finishes in a watched category is left alone.
 	OnlyArrDownloads bool `json:"onlyArrDownloads"`
+	// RemoveImported deletes a transcoded file from the output folder once the app that sent the
+	// download says it imported it.
+	RemoveImported bool `json:"removeImported"`
 	// AutoProcess is how automatic processing was switched on for every profile before each profile
 	// had its own type; it is only read, to give profiles saved then their type.
 	AutoProcess bool `json:"autoProcess,omitempty"`

@@ -55,8 +55,8 @@ func (s *Store) SetPublished(kind, clientID, itemID string, p Published) error {
 	if err := s.MarkHandled(kind, clientID, itemID); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE handled SET published=1, out_dir=?, top=?, files=? WHERE client_kind=? AND client_id=? AND item_id=?`,
-		p.OutDir, p.Top, string(files), kind, clientID, itemID)
+	_, err := s.db.Exec(`UPDATE handled SET published=1, out_dir=?, top=?, files=?, published_ts=? WHERE client_kind=? AND client_id=? AND item_id=?`,
+		p.OutDir, p.Top, string(files), time.Now().UnixMilli(), kind, clientID, itemID)
 	return err
 }
 
@@ -91,4 +91,36 @@ func (s *Store) Hidden(kind, clientID, itemID string) (bool, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM handled WHERE client_kind=? AND client_id=? AND item_id=? AND hidden=1`, kind, clientID, itemID).Scan(&n)
 	return n > 0, err
+}
+
+// PublishedDownload is a download with finished results, and when they were published (zero when
+// that was not noted).
+type PublishedDownload struct {
+	Kind, ClientID, ItemID string
+	At                     time.Time
+	Published
+}
+
+// ListPublished returns every download whose transcode finished.
+func (s *Store) ListPublished() ([]PublishedDownload, error) {
+	rows, err := s.db.Query(`SELECT client_kind, client_id, item_id, published_ts, out_dir, top, files FROM handled WHERE published=1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PublishedDownload
+	for rows.Next() {
+		var d PublishedDownload
+		var ts int64
+		var files string
+		if err := rows.Scan(&d.Kind, &d.ClientID, &d.ItemID, &ts, &d.OutDir, &d.Top, &files); err != nil {
+			return nil, err
+		}
+		if ts > 0 {
+			d.At = time.UnixMilli(ts)
+		}
+		_ = json.Unmarshal([]byte(files), &d.Files)
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }

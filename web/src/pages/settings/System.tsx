@@ -321,6 +321,32 @@ function ScopeCard() {
   )
 }
 
+// Whether transcoded files are deleted once they are in the library.
+function CleanupCard() {
+  const { data, setData } = usePoll<{ removeImported: boolean }>('/cleanup')
+  if (!data) return <Spinner />
+
+  async function set(on: boolean) {
+    try {
+      setData(await api<{ removeImported: boolean }>('PUT', '/cleanup', { removeImported: on }))
+      toast.success(on ? 'Imported files are deleted from the output folder.' : 'Transcoded files are kept in the output folder.')
+    } catch (e) {
+      toast.danger(errMsg(e))
+    }
+  }
+
+  return (
+    <Section title="After import" description="An app that copies on import leaves the transcoded file behind.">
+      <Toggle
+        label="Delete imported files"
+        description="A transcoded file is deleted once HolyArrs, Sonarr or Radarr says it imported it. Files it skipped, refused or never imported stay. Needs a connected app on the Connection tab."
+        on={data.removeImported}
+        onChange={(v) => void set(v)}
+      />
+    </Section>
+  )
+}
+
 // Logs, the GUI's own security and the progress bar, then the health of the setup across the full width.
 export function System({ onAuthChange }: { onAuthChange: () => void }) {
   return (
@@ -330,6 +356,7 @@ export function System({ onAuthChange }: { onAuthChange: () => void }) {
         <SecurityCard onAuthChange={onAuthChange} />
         <ProgressCard />
         <ScopeCard />
+        <CleanupCard />
       </div>
       <Health />
     </div>

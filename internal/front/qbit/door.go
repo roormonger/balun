@@ -7,9 +7,11 @@
 package qbit
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -246,6 +248,20 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 					patched = raw // read it, so send what was read
 				}
 			}
+		case "/api/v2/sync/maindata":
+			// Sending this on unchanged would tell the app a torrent is done before its transcode
+			// is, so when it cannot be rewritten the app is left to ask again.
+			raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+			if err == nil {
+				var list []byte
+				if list, err = torrentList(r.Context(), cl); err == nil {
+					patched, err = d.patchMainData(raw, list, cid, d.stoppedState(r.Context(), cl, cid))
+				}
+			}
+			if err != nil {
+				http.Error(w, "backend error: "+err.Error(), http.StatusBadGateway)
+				return "backend error: " + frontutil.Truncate(err.Error(), 120)
+			}
 		case "/api/v2/torrents/files":
 			patched = d.patchFiles(r.URL.Query().Get("hash"), cid)
 		case "/api/v2/torrents/properties":
@@ -279,4 +295,17 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 	return ""
+}
+
+// torrentList reads the real client's whole torrent list.
+func torrentList(ctx context.Context, cl *backend.Client) ([]byte, error) {
+	resp, err := cl.Do(ctx, http.MethodGet, "/api/v2/torrents/info", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the torrent list answered HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 }

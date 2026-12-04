@@ -283,6 +283,27 @@ func (s *Server) putScope(w http.ResponseWriter, r *http.Request) {
 	s.getScope(w, r)
 }
 
+// Whether transcoded files are deleted once they were imported.
+func (s *Server) getCleanup(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"removeImported": s.cfg.Engine().RemoveImported})
+}
+
+func (s *Server) putCleanup(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		RemoveImported bool `json:"removeImported"`
+	}
+	if !readJSON(w, r, &f) {
+		return
+	}
+	e := s.cfg.Engine()
+	e.RemoveImported = f.RemoveImported
+	if err := s.cfg.SetEngine(e); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.getCleanup(w, r)
+}
+
 func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
 	var e config.Engine
 	if !readJSON(w, r, &e) {
@@ -290,6 +311,7 @@ func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
 	}
 	e.WorkDir = s.cfg.Engine().WorkDir                   // the working folder is set by WORK_DIR, not from the GUI
 	e.OnlyArrDownloads = s.cfg.Engine().OnlyArrDownloads // it has its own card and endpoint
+	e.RemoveImported = s.cfg.Engine().RemoveImported     // so does this
 	if err := s.cfg.SetEngine(e); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

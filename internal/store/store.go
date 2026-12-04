@@ -111,6 +111,8 @@ var migrations = []string{
 	`ALTER TABLE manual_jobs ADD COLUMN arr TEXT NOT NULL DEFAULT '';`,
 	// What the source and the result of a job hold (JSON, "" when not recorded).
 	`ALTER TABLE manual_jobs ADD COLUMN media TEXT NOT NULL DEFAULT '';`,
+	// When the results were published (0: before this was noted).
+	`ALTER TABLE handled ADD COLUMN published_ts INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.

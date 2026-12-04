@@ -65,6 +65,11 @@ func New(rawURL, key string) (*Client, error) {
 
 // get calls GET /api/v1<path> and returns the status and (a limited part of) the body.
 func (c *Client) get(ctx context.Context, path string) (int, []byte, error) {
+	return c.getUpTo(ctx, path, 1<<20)
+}
+
+// getUpTo is get for an answer that may be longer than usual.
+func (c *Client) getUpTo(ctx context.Context, path string, limit int64) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1"+path, nil)
 	if err != nil {
 		return 0, nil, err
@@ -76,7 +81,7 @@ func (c *Client) get(ctx context.Context, path string) (int, []byte, error) {
 		return 0, nil, fmt.Errorf("cannot reach HolyArrs at %s: %w", c.base, stripKey(err, c.key))
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	return resp.StatusCode, b, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,40 +44,15 @@ func (d *Door) patchTorrents(raw []byte, clientID, stopped string) []byte {
 	kept := ts[:0]
 	for _, t := range ts {
 		hash, _ := t["hash"].(string)
-		category, _ := t["category"].(string)
-		state, _ := t["state"].(string)
-		progress := number(t["progress"])
-		d2 := d.rep.Decide("qbit", clientID, hash, category, progress, report.QbitDone(state, progress))
-		if d2.Mode == report.Hide {
+		switch d.patchTorrent(t, hash, clientID, stopped) {
+		case report.Hide:
 			changed = true
 			continue
+		case report.Pass:
+		default:
+			changed = true
 		}
 		kept = append(kept, t)
-		if d2.Mode == report.Pass {
-			continue
-		}
-		changed = true
-		size := number(t["size"])
-		switch d2.Mode {
-		case report.Downloading:
-			setProgress(t, d2.Progress, size)
-		case report.Processing:
-			setProgress(t, d2.Progress, size)
-			t["state"] = "downloading"
-			t["dlspeed"] = processingSpeed
-			t["upspeed"] = 0
-			t["eta"] = 8640000 // qBittorrent's "unknown"
-			t["completion_on"] = -1
-		case report.Failed:
-			t["state"] = "error"
-		case report.Published:
-			// Done, and the files are the results: in the output folder, in a folder of their own.
-			setProgress(t, 1, size)
-			t["state"] = stopped
-			t["dlspeed"], t["upspeed"] = 0, 0
-			t["eta"] = 8640000
-			t["save_path"], t["content_path"] = d2.SaveDir, d2.ContentDir
-		}
 	}
 	if !changed {
 		return nil
@@ -86,6 +62,100 @@ func (d *Door) patchTorrents(raw []byte, clientID, stopped string) []byte {
 		return nil
 	}
 	return out
+}
+
+// patchTorrent rewrites one torrent as qBittorrent describes it, in place, and says how it is
+// reported. A hidden or passed torrent is left as it is.
+func (d *Door) patchTorrent(t map[string]any, hash, clientID, stopped string) report.Mode {
+	category, _ := t["category"].(string)
+	state, _ := t["state"].(string)
+	progress := number(t["progress"])
+	d2 := d.rep.Decide("qbit", clientID, hash, category, progress, report.QbitDone(state, progress))
+	size := number(t["size"])
+	switch d2.Mode {
+	case report.Downloading:
+		setProgress(t, d2.Progress, size)
+	case report.Processing:
+		setProgress(t, d2.Progress, size)
+		t["state"] = "downloading"
+		t["dlspeed"] = processingSpeed
+		t["upspeed"] = 0
+		t["eta"] = 8640000 // qBittorrent's "unknown"
+		t["completion_on"] = -1
+	case report.Failed:
+		t["state"] = "error"
+	case report.Published:
+		// Done, and the files are the results: in the output folder, in a folder of their own.
+		setProgress(t, 1, size)
+		t["state"] = stopped
+		t["dlspeed"], t["upspeed"] = 0, 0
+		t["eta"] = 8640000
+		t["save_path"], t["content_path"] = d2.SaveDir, d2.ContentDir
+		if _, ok := t["root_path"]; ok { // newer apps import from this one when it is there
+			t["root_path"] = d2.ContentDir
+		}
+	}
+	return d2.Mode
+}
+
+// overlaid are the fields of the change feed (/sync/maindata) this app speaks for. name and
+// category come along so an app that is told about a torrent it has not seen yet can read it.
+var overlaid = []string{"name", "category", "state", "progress", "size", "amount_left", "completed",
+	"dlspeed", "upspeed", "eta", "completion_on", "save_path", "content_path", "root_path"}
+
+// patchMainData rewrites /sync/maindata, the change feed some apps follow instead of asking for
+// the list. An update only holds what changed in qBittorrent, while what is reported here also
+// changes when a transcode moves on, with nothing changing there. So every update says again
+// how each torrent of a watched category stands; the app merges that into what it has. list is
+// the real /torrents/info, taken along with the update.
+func (d *Door) patchMainData(raw, list []byte, clientID, stopped string) ([]byte, error) {
+	decode := func(b []byte, into any) error {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		return dec.Decode(into)
+	}
+	var main map[string]any
+	if err := decode(raw, &main); err != nil {
+		return nil, fmt.Errorf("unreadable change feed: %w", err)
+	}
+	var ts []map[string]any
+	if err := decode(list, &ts); err != nil {
+		return nil, fmt.Errorf("unreadable torrent list: %w", err)
+	}
+	torrents, _ := main["torrents"].(map[string]any)
+	if torrents == nil {
+		torrents = map[string]any{}
+	}
+	removed, _ := main["torrents_removed"].([]any)
+	for _, t := range ts {
+		hash, _ := t["hash"].(string)
+		category, _ := t["category"].(string)
+		if hash == "" || !d.rep.Watches(category, false) {
+			continue
+		}
+		if d.patchTorrent(t, hash, clientID, stopped) == report.Hide {
+			delete(torrents, hash)
+			removed = append(removed, hash)
+			continue
+		}
+		entry, _ := torrents[hash].(map[string]any)
+		if entry == nil {
+			entry = map[string]any{}
+			torrents[hash] = entry
+		}
+		for _, k := range overlaid {
+			if v, ok := t[k]; ok {
+				entry[k] = v
+			}
+		}
+	}
+	if len(torrents) > 0 {
+		main["torrents"] = torrents
+	}
+	if len(removed) > 0 {
+		main["torrents_removed"] = removed
+	}
+	return json.Marshal(main)
 }
 
 func setProgress(t map[string]any, p, size float64) {
