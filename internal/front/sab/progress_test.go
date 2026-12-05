@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -309,5 +310,57 @@ func TestTranscodingDownloadIsNeverMissingFromQueueAndHistory(t *testing.T) {
 	}
 	if count("history", "history") != 1 {
 		t.Fatal("a finished transcode is in the history")
+	}
+}
+
+// A transcode that finishes does not move SABnzbd's history counter, so an app that asks only for
+// changes would never be told about the finished download.
+func TestHistoryIsReadInFullWhateverCounterTheAppHolds(t *testing.T) {
+	real := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("last_history_update") == "7" {
+			_, _ = w.Write([]byte(`{"history":false}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"history":{"noofslots":1,"last_history_update":7,"slots":[
+			{"nzo_id":"enc","name":"Show","category":"tv-usenet","status":"Completed","storage":"/dl/Show"}]}}`))
+	}))
+	defer real.Close()
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg, _ := config.Load(st)
+	cfg.Update(func(s *config.Settings) {
+		s.PutSab(config.Sab{URL: real.URL, APIKey: "real"})
+		s.EmulatedSab = config.EmulatedSab{APIKey: holyKey}
+	})
+	p := config.DefaultProfile()
+	p.Name, p.SabCategory, p.Mode = "TV", "tv-usenet", config.ModeAuto
+	cfg.SaveProfile(p)
+
+	state := jobs{"enc": {Known: true, Active: true, Progress: 0.5}}
+	door := front.New(cfg, backend.NewProvider(cfg), st)
+	door.SetReporter(report.New(cfg, st, state))
+	srv := httptest.NewServer(door)
+	defer srv.Close()
+
+	history := func(query string) string {
+		t.Helper()
+		resp, err := http.Get(srv.URL + "/api?output=json&mode=history&apikey=" + holyKey + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return string(raw)
+	}
+	if h := history(""); strings.Contains(h, `"enc"`) {
+		t.Fatalf("being transcoded: %s", h)
+	}
+	state["enc"] = report.Item{Known: true, Progress: 1, Published: true, OutDir: "/transcoded", Top: "Show"}
+	if h := history("&last_history_update=7"); !strings.Contains(h, `"/transcoded/Show"`) {
+		t.Fatalf("finished since the app last asked: %s", h)
 	}
 }

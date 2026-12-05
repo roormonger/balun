@@ -162,6 +162,12 @@ func (d *Door) forward(w http.ResponseWriter, r *http.Request, body []byte, id s
 			writeJSON(w, http.StatusOK, `{"status": true}`)
 			return "removed the results; the real download is kept"
 		}
+		// An app that passes the history's change counter is told "nothing changed" until the real
+		// SABnzbd's history moves, and a transcode finishing does not move it: the download would
+		// stay missing from the app's copy of the history. So the whole history is always asked for.
+		if query.Get("mode") == "history" {
+			query.Del("last_history_update")
+		}
 	}
 	resp, err := cl.Forward(r.Context(), r.Method, query, r.Header, body)
 	if err != nil {
